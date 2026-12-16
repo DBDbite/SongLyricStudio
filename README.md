@@ -29,7 +29,7 @@
 2. **联网搜索**：[LRCLIB](https://lrclib.net) 免费 API（无需 key），优先带时间戳的同步歌词
 3. **手动粘贴**：界面里展开歌词框粘贴
 
-纯文本歌词用 [whisper.cpp](https://github.com/ggml-org/whisper.cpp)（small+base+tiny 三模型中位数确认）做词级时间戳对齐，整行高亮的时间由此拆分。模型约 466MB+142MB+75MB，**首次需要对齐时自动下载**并缓存到 `tools/whisper/models/`，不打包进仓库。下载失败或无网时降级为均匀分布时间并明确提示不准。
+纯文本歌词用 [faster-whisper](https://github.com/SYSTRAN/faster-whisper)（small 模型，约 483MB，随成品包附带在 `tools/fw/`，不进仓库）做词级时间戳对齐，整行高亮的时间由此拆分。引擎缺失时降级 whisper.cpp，再不行降级为均匀分布时间并明确提示不准。
 
 ## 使用方法（成品包）
 
@@ -60,7 +60,7 @@ dotnet publish -c Release -r win-x64 --self-contained true
 fonts/            NotoSerifSC-Bold.ttf、NotoSerifSC-Regular.ttf（子集字体）
 tools/ffmpeg/     ffmpeg.exe、ffprobe.exe
 tools/curl/       curl.exe、libcurl-x64.dll、curl-ca-bundle.crt
-tools/whisper/    whisper-cli.exe 及 ggml dll；models/ggml-small.bin 首次运行下载
+tools/fw/         faster-whisper 引擎（嵌入式 Python）+ small 模型，随成品包附带
 ```
 
 ## 第三方依赖与许可证
@@ -68,7 +68,7 @@ tools/whisper/    whisper-cli.exe 及 ggml dll；models/ggml-small.bin 首次运
 | 依赖 | 用途 | 许可证 | 说明 |
 |---|---|---|---|
 | [ffmpeg](https://ffmpeg.org) | 解码/编码/封面提取 | LGPL-2.1+ / GPL（视构建） | 不打包进仓库，成品包内附或自行下载 essentials 构建 |
-| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | 歌词对齐 | MIT | 程序随成品包附带；ggml-small 模型首次运行从 Hugging Face 下载，不进仓库 |
+| [faster-whisper](https://github.com/SYSTRAN/faster-whisper) | 歌词对齐 | MIT | 引擎与 small 模型随成品包附带，不进仓库 |
 | [LRCLIB](https://lrclib.net) | 联网搜歌词 | 免费公开 API | 歌词版权归原作者，仅供个人学习使用 |
 | [Noto Serif SC](https://fonts.google.com/noto/specimen/Noto+Serif+SC) | 歌词字体（子集化） | SIL OFL 1.1 | 子集字体随成品包附带 |
 | [OpenCC](https://github.com/BYVoid/OpenCC) | 繁转简映射表来源 | Apache-2.0 | 映射表内嵌在程序里 |
