@@ -1,4 +1,4 @@
-# SongLyricStudio
+# SongLyricStudio v1.0.0
 
 把一首歌的音频文件做成 **320kbps MP3（带封面）** 和 **竖屏同步歌词 MP4** 的 Windows 桌面软件。
 
