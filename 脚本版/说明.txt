@@ -1,0 +1,94 @@
+歌曲 MP3 + 同步歌词 MP4 脚本版说明
+================================
+
+【用途】
+把一首带内嵌封面和内嵌歌词的音频（m4a 等）做成两件成品：
+1. MP3：320kbps，内嵌封面，写入标题/歌手/专辑元数据（ID3v2.3）。
+2. MP4：1080x1920 竖屏 60fps 同步歌词视频。封面在顶部，歌名/歌手/专辑各占一行；
+   当前歌词行居中放大并逐字卡拉OK扫光（唱到哪个字哪个字变亮），上下行低亮；
+   行切换 0.55 秒平滑滚动淡入淡出；前奏/间奏/尾奏期间歌词保持显示，
+   只在歌词区右上方小字标记「前奏/间奏/尾奏」；底部有进度条。
+歌词、歌名、歌手、专辑全部繁转简（OpenCC t2s + 修正，如「有著→有着」「什麽→什么」）。
+封面图本身印刷的字是图片内容，转不了。
+歌词时间不套现成时间：用 faster-whisper small+base 双模型听原音频，
+把词级时间戳与内嵌歌词逐字对齐后算出每行/每字时间。
+
+【环境要求】
+- Python 3.10 以上（云机实测 3.12）。
+- ffmpeg 和 ffprobe 在 PATH 里（脚本靠它们抽封面、转 MP3、编码 MP4）。
+- Python 依赖包：faster-whisper、Pillow、numpy、opencc-python-reimplemented。
+- 字体：脚本默认用 Linux 路径的 Noto Serif CJK SC（TTC 内 index=2）。
+  在 Windows 上跑之前，必须改脚本开头的 FONT_BOLD / FONT_REG 两行：
+  指向本机字体文件、index 改 0。例如用软件包自带的子集字体：
+    FONT_BOLD = (r"C:\路径\assets\fonts\NotoSerifSC-Bold.ttf", 0)
+    FONT_REG  = (r"C:\路径\assets\fonts\NotoSerifSC-Regular.ttf", 0)
+  或者在 Windows 安装 Noto Serif CJK SC 后指向系统字体文件。
+- 首次运行会自动下载 whisper 的 small 和 base 两个模型（需要联网，
+  下载后缓存，后续不用再下）。用 --lrc 复用已有时间时不跑 whisper、不下模型。
+- 源文件需要内嵌封面和内嵌歌词：没有内嵌封面会用纯色占位图并打印警告；
+  没有内嵌歌词会直接报错退出，需要先给音频补上歌词标签。
+
+【安装依赖示例】
+Windows（PowerShell / 命令提示符）：
+  py -m pip install faster-whisper Pillow numpy opencc-python-reimplemented
+  winget install Gyan.FFmpeg
+  （装完重开终端，确认 ffmpeg -version 和 ffprobe -version 能跑）
+云机 / Linux（依赖装进专用 venv，不要装系统 python）：
+  ~/workspace/whisper-venv/bin/pip install faster-whisper Pillow numpy opencc-python-reimplemented
+  （云机 ffmpeg 已在 PATH）
+
+【命令示例】
+Windows：
+  py song_mp3_mp4.py 源文件.m4a --artist 张悬 --title 玫瑰色的你 --album 神的游戏 --out 输出目录
+云机：
+  ~/workspace/whisper-venv/bin/python song_mp3_mp4.py 源文件.m4a \
+      --artist 张悬 --title 玫瑰色的你 --album 神的游戏 --out 输出目录
+改版式重渲染（复用已核对的时间，不重跑 whisper）：
+  py song_mp3_mp4.py 源文件.m4a --artist 张悬 --title 玫瑰色的你 --out 输出目录 \
+      --lrc "输出目录\张悬 - 玫瑰色的你-修正时间.lrc" \
+      --char-times "输出目录\张悬 - 玫瑰色的你-字级时间.json"
+
+【参数说明】
+位置参数：
+  源文件                输入音频路径（m4a/mp3/flac 等 ffmpeg 能读的格式）
+必填：
+  --artist 歌手         显示用歌手名（会自动繁转简）
+  --title 歌名          显示用歌名（会自动繁转简）
+  --out 输出目录        成品输出目录，不存在会自动建
+可选：
+  --album 专辑          专辑名；不给则取源文件元数据里的 album 并繁转简
+  --lrc 文件.lrc        复用已有修正时间 .lrc，跳过 whisper 对齐
+  --char-times 文件.json  复用字级时间 json（逐字扫光用），通常与 --lrc 一起给；
+                        不给时字级时间按行时长均匀插值，扫光节奏会粗一些
+  --small               出 720x1280 小文件版 MP4（画质明显下降，
+                        只在嫌文件大/下载慢时用，默认高清版）
+  --zip-prefix 前缀     ZIP 文件名前缀；不给则用「歌手 - 歌名」
+  --skip-mp3            只出 MP4 相关文件
+  --skip-mp4            只出 MP3 相关文件
+
+【输出文件】（都在 --out 目录里）
+  cover.jpg                              从源文件抽出的封面
+  <歌手> - <歌名>.mp3                    320kbps MP3，内嵌封面和元数据
+  <歌手> - <歌名>-同步歌词.mp4           1080x1920 同步歌词视频
+                                         （--small 时为 -同步歌词-小文件.mp4，720x1280）
+  <歌手> - <歌名>-修正时间.lrc           行级歌词时间（简体），可手改后 --lrc 复用
+  <歌手> - <歌名>-字级时间.json          每行每字的起始/结束时间（逐字扫光数据）
+  alignment-report.json                  仅首次对齐（没给 --lrc）时生成：
+                                         每行时间、双模型各自时间、匹配率、置信度
+  <前缀>-MP3.zip / <前缀>-MP4.zip        各含一个媒体文件的 ZIP
+                                         （--small 时 MP4 的 ZIP 名带 -small）
+
+【歌词时间核对与低置信处理】
+1. 首次跑完先看 alignment-report.json：每行有 time（采用时间）、small/base
+   （两个模型各自算出的时间）、match_ratio（该行歌词字被听到的比例）、
+   confidence（high/mid/low）。控制台也会打印低置信行清单。
+2. 置信度判读：high = 匹配率高且双模型接近，基本可信；
+   mid = 大体可信；low = 匹配率低或双模型分歧大，误差可能有 ±0.6~0.8 秒，
+   必须人工听一遍核对，不要直接交付。
+3. 重点核对：低置信行、重复段（同一句唱很多次时逐次对时，最容易串行）、
+   结尾哼唱（不在内嵌歌词里的人声会被当尾奏处理）。
+4. 修正方法：听出哪一行偏了多少秒，只改 -修正时间.lrc 里那一行的时间，
+   然后带 --lrc（和原来的 --char-times）重跑。不要重跑 whisper，
+   否则已核对好的时间会被重新算掉。
+5. 注意：whisper 对齐是机器听音估计，不等于人耳逐句验证；
+   没听过的行不要声称「已验证同步」。

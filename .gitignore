@@ -1,0 +1,24 @@
+# .NET 构建产物
+bin/
+obj/
+publish/
+*.user
+.vs/
+
+# 运行时工具与模型（不进仓库，首次运行下载或成品包附带）
+tools/
+fonts/
+*.bin
+ffmpeg.exe
+ffprobe.exe
+whisper-cli.exe
+
+# 生成的媒体文件
+*.mp3
+*.mp4
+*.lrc
+歌曲MP3-MP4输出/
+
+# 系统文件
+Thumbs.db
+Desktop.ini
