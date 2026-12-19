@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>song-lyric-studio</AssemblyName>
+    <RootNamespace>SongAppLinux</RootNamespace>
+    <Version>1.1.0</Version>
+    <PublishSingleFile>true</PublishSingleFile>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.2.5" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.2.5" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.5" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.2.5" />
+    <PackageReference Include="SkiaSharp" Version="2.88.9" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 与 Windows 版共享核心逻辑;Tools/Renderer 由本项目提供 Linux 实现 -->
+    <Compile Include="../SongApp/Lyrics.cs" Link="Lyrics.cs" />
+    <Compile Include="../SongApp/Pipeline.cs" Link="Pipeline.cs" />
+    <EmbeddedResource Include="../SongApp/t2s.json" Link="t2s.json">
+      <LogicalName>SongApp.t2s.json</LogicalName>
+    </EmbeddedResource>
+    <AvaloniaResource Include="icon.png" />
+    <Content Include="../../assets/fonts/NotoSerifSC-Bold.ttf" Link="fonts/NotoSerifSC-Bold.ttf">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="../../assets/fonts/NotoSerifSC-Regular.ttf" Link="fonts/NotoSerifSC-Regular.ttf">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+</Project>

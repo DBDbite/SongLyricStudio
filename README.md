@@ -1,10 +1,17 @@
-# SongLyricStudio v1.0.0
+# SongLyricStudio v1.1.0
 
-把一首歌的音频文件做成 **320kbps MP3（带封面）** 和 **竖屏同步歌词 MP4** 的 Windows 桌面软件。
+把一首歌的音频文件做成 **320kbps MP3（带封面）** 和 **竖屏同步歌词 MP4** 的桌面软件，提供 Windows 与 Linux 两个版本。
 
 ![软件图标](assets/icon.png)
 
-> 界面截图：`docs/screenshot.png`（待补）
+![界面截图](docs/screenshot.png)
+
+## 下载
+
+成品包在 [Releases](https://github.com/DBDbite/SongLyricStudio/releases) 页面：
+
+- **Windows**：`SongLyricStudio-v1.1.0-windows.zip`，解压即用（自带 ffmpeg、curl、faster-whisper 引擎与 small 模型、字体）
+- **Linux**：`SongLyricStudio-v1.1.0-linux.zip`，解压后运行 `song-lyric-studio`；需系统装有 ffmpeg / ffprobe / curl，歌词对齐需 faster-whisper 环境（见包内说明）
 
 ## 功能
 
@@ -18,7 +25,8 @@
   - **LRC**：修正时间歌词文件
 - 视频质量（高清/均衡/省空间）和帧率（24/30/60，默认 60）可调，歌词字号可调
 - 优先 NVIDIA NVENC 硬件编码，没有独显自动回退 CPU libx264
-- 深色主题界面，拖拽悬停反馈、平滑进度动画
+- 暖墨底 + 玫瑰粉→琥珀渐变的自有设计，三步流程布局（选歌 → 歌曲信息/歌词 → 导出），Windows 与 Linux 同一套视觉
+- Linux 版（Avalonia）与 Windows 版（WPF）共享核心流水线；Linux 版无播放页，带命令行模式方便自动化
 
 ## 歌词从哪来
 
@@ -48,11 +56,20 @@
 
 ## 从源码构建
 
-要求：.NET 8 SDK（Windows）。
+要求：.NET 8 SDK。
+
+Windows 版：
 
 ```powershell
 cd src/SongApp
 dotnet publish -c Release -r win-x64 --self-contained true
+```
+
+Linux 版：
+
+```bash
+cd src/SongApp.Linux
+dotnet publish -c Release -r linux-x64 --self-contained true
 ```
 
 发布产物旁需要放运行时工具（不进仓库，见下）：

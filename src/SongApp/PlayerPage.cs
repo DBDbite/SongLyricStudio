@@ -59,8 +59,8 @@ public class PlayerPage : UserControl
         _status.Margin = new Thickness(2, 0, 0, 8);
         _timeLabel.Foreground = (Brush)FindResource("TextBrush");
         _timeLabel.FontSize = 13;
-        _placeholder.Foreground = (Brush)FindResource("TextBrush");
-        _playlist.Background = (Brush)FindResource("CardBrush");
+        _placeholder.Foreground = (Brush)FindResource("MutedBrush");
+        _playlist.Background = (Brush)FindResource("PanelBrush");
         _playlist.Foreground = (Brush)FindResource("TextBrush");
         _playlist.BorderBrush = (Brush)FindResource("BorderBrush");
         _playlist.BorderThickness = new Thickness(1);
@@ -69,8 +69,8 @@ public class PlayerPage : UserControl
         // 选中项圆角
         var itemTemplate = new System.Windows.Controls.ControlTemplate(typeof(ListBoxItem));
         var border = new System.Windows.FrameworkElementFactory(typeof(Border), "bd");
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
-        border.SetValue(Border.PaddingProperty, new Thickness(10, 6, 10, 6));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(12));
+        border.SetValue(Border.PaddingProperty, new Thickness(11, 8, 11, 8));
         border.SetValue(Border.MarginProperty, new Thickness(2, 1, 2, 1));
         var presenter = new System.Windows.FrameworkElementFactory(typeof(ContentPresenter));
         border.AppendChild(presenter);
@@ -78,8 +78,13 @@ public class PlayerPage : UserControl
         var selTrigger = new System.Windows.Trigger
         { Property = ListBoxItem.IsSelectedProperty, Value = true };
         selTrigger.Setters.Add(new System.Windows.Setter(Border.BackgroundProperty,
-            (Brush)FindResource("AccentDarkBrush"), "bd"));
+            (Brush)FindResource("AccentGradient"), "bd"));
         itemTemplate.Triggers.Add(selTrigger);
+        var selText = new System.Windows.Trigger
+        { Property = ListBoxItem.IsSelectedProperty, Value = true };
+        selText.Setters.Add(new System.Windows.Setter(
+            ListBoxItem.ForegroundProperty, Brushes.White));
+        itemTemplate.Triggers.Add(selText);
         _playlist.ItemContainerStyle = new Style(typeof(ListBoxItem))
         {
             Setters =
@@ -131,17 +136,17 @@ public class PlayerPage : UserControl
         controls.Children.Add(_timeLabel);
         controls.Children.Add(_seek);
 
-        var root = new DockPanel { Margin = new Thickness(22, 12, 22, 18) };
+        var root = new DockPanel { Margin = new Thickness(0, 16, 0, 0) };
         DockPanel.SetDock(_status, Dock.Top);
         DockPanel.SetDock(controls, Dock.Bottom);
         var playlistBorder = new Border
         {
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(18),
             ClipToBounds = true,
-            Background = (Brush)FindResource("CardBrush"),
+            Background = (Brush)FindResource("PanelBrush"),
             BorderBrush = (Brush)FindResource("BorderBrush"),
             BorderThickness = new Thickness(1),
-            Margin = new Thickness(0, 8, 0, 0),
+            Margin = new Thickness(0, 12, 0, 0),
             Child = _playlist,
         };
         _playlist.Background = Brushes.Transparent;
@@ -156,9 +161,9 @@ public class PlayerPage : UserControl
         screenGrid.Children.Add(_placeholder);
         root.Children.Add(new Border
         {
-            CornerRadius = new CornerRadius(14),
+            CornerRadius = new CornerRadius(18),
             ClipToBounds = true,
-            Background = (Brush)FindResource("CardBrush"),
+            Background = (Brush)FindResource("PanelBrush"),
             BorderBrush = (Brush)FindResource("BorderBrush"),
             BorderThickness = new Thickness(1),
             Child = screenGrid,

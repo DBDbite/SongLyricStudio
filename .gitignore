@@ -22,3 +22,7 @@ whisper-cli.exe
 # 系统文件
 Thumbs.db
 Desktop.ini
+
+# Linux 版构建需要子集字体
+!assets/fonts/
+!assets/fonts/*.ttf

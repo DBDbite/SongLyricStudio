@@ -44,6 +44,10 @@ public partial class MainWindow : Window
         catch { }
         OutMp3Box.LostFocus += (_, _) => SaveSettings();
         OutMp4Box.LostFocus += (_, _) => SaveSettings();
+        Log(Tools.FwReady
+            ? "对齐引擎就绪：faster-whisper small"
+            : "警告：faster-whisper 未就绪，纯文本歌词将用均匀分布时间（不准）");
+        Log("把音频拖进来，或点「选择音频」开始。");
     }
 
     void OnLyricsDragOver(object sender, DragEventArgs e)
@@ -67,6 +71,25 @@ public partial class MainWindow : Window
         }
         e.Handled = true;
     }
+
+    void OnPickLyrics(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Filter = "歌词文件|*.lrc;*.txt|所有文件|*.*",
+        };
+        if (dlg.ShowDialog() == true)
+        {
+            try
+            {
+                LyricsBox.Text = File.ReadAllText(dlg.FileName,
+                    new System.Text.UTF8Encoding(false, false));
+                Log($"已载入歌词文件: {Path.GetFileName(dlg.FileName)}");
+            }
+            catch (Exception ex) { Log("歌词文件读取失败: " + ex.Message); }
+        }
+    }
+    void OnClearLyrics(object sender, RoutedEventArgs e) => LyricsBox.Text = "";
 
     PlayerPage _playerPage;
     void OnShowConvert(object sender, RoutedEventArgs e)
@@ -113,7 +136,7 @@ public partial class MainWindow : Window
         if (ok)
         {
             DropZone.BorderBrush = (Brush)FindResource("AccentBrush");
-            DropZone.Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x24, 0x2E));
+            DropZone.Background = new SolidColorBrush(Color.FromRgb(0x38, 0x24, 0x20));
             DropHint.Text = "松手放入这首歌";
         }
         e.Handled = true;
@@ -123,8 +146,8 @@ public partial class MainWindow : Window
 
     void ResetDropZone()
     {
-        DropZone.BorderBrush = (Brush)FindResource("BorderBrush");
-        DropZone.Background = (Brush)FindResource("CardBrush");
+        DropZone.BorderBrush = new SolidColorBrush(Color.FromRgb(0x4A, 0x3A, 0x30));
+        DropZone.Background = new SolidColorBrush(Color.FromRgb(0x21, 0x1B, 0x17));
         DropHint.Text = _input == null ? "把音频文件拖到这里" : "换一首歌？拖到这里";
     }
 
@@ -166,33 +189,17 @@ public partial class MainWindow : Window
             Process.Start("explorer.exe", $"\"{_lastOutDir}\"");
     }
 
-    // ---------- 滑杆 ----------
-    void OnQualityChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        int cq = 44 - (int)e.NewValue;
-        QualityLabel.Text = cq <= 18 ? "高清 · 文件大" :
-                            cq <= 23 ? "均衡 · 推荐" : "省空间 · 文件小";
-    }
-
-    static readonly int[] FpsValues = { 24, 30, 60 };
-    void OnFpsChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        int fps = FpsValues[(int)e.NewValue];
-        FpsLabel.Text = fps == 60 ? "60 帧 · 流畅，推荐" :
-                        fps == 30 ? "30 帧 · 均衡" : "24 帧 · 省空间";
-    }
-
-    void OnLyricSizeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        int v = (int)e.NewValue;
-        LyricSizeLabel.Text = v == 100 ? "标准" : $"{v}%";
-    }
+    // ---------- 导出选项 ----------
+    static readonly int[] QualityValues = { 16, 20, 24, 28 };
+    static readonly int[] FpsValues = { 60, 30, 24 };
+    static readonly double[] LyricScaleValues = { 0.9, 1.0, 1.1, 1.2 };
 
     // ---------- 选文件 ----------
     void SetInput(string path)
     {
         _input = path;
-        FileLabel.Text = path;
+        DropHint.Text = Path.GetFileName(path);
+        FileLabel.Text = "识别中…";
         ResetDropZone();
         try
         {
@@ -200,6 +207,9 @@ public partial class MainWindow : Window
             if (!string.IsNullOrWhiteSpace(info.Title)) TitleBox.Text = T2S.Convert(info.Title);
             if (!string.IsNullOrWhiteSpace(info.Artist)) ArtistBox.Text = T2S.Convert(info.Artist);
             if (!string.IsNullOrWhiteSpace(info.Album)) AlbumBox.Text = T2S.Convert(info.Album);
+            FileLabel.Text =
+                $"{info.Duration / 60:F0}:{info.Duration % 60:00} · {info.AudioCodec}" +
+                (info.HasCover ? " · 有封面" : " · 无封面（自动匹配）");
             LyricsStatus.Text = string.IsNullOrWhiteSpace(info.EmbeddedLyrics)
                 ? "无内嵌歌词 · 将联网搜索"
                 : "有内嵌歌词";
@@ -209,6 +219,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            FileLabel.Text = "识别失败：" + ex.Message;
             Log("读取元数据失败: " + ex.Message);
         }
 
@@ -288,9 +299,9 @@ public partial class MainWindow : Window
             OutDirMp4 = string.IsNullOrWhiteSpace(OutMp4Box.Text) ? null : OutMp4Box.Text.Trim(),
             OutDir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_input)), "歌曲MP3-MP4输出"),
             LyricsFile = lyricsFile,
-            Quality = 44 - (int)QualitySlider.Value,
-            Fps = FpsValues[(int)FpsSlider.Value],
-            LyricScale = LyricSizeSlider.Value / 100.0,
+            Quality = QualityValues[Math.Max(0, QualityCombo.SelectedIndex)],
+            Fps = FpsValues[Math.Max(0, FpsCombo.SelectedIndex)],
+            LyricScale = LyricScaleValues[Math.Max(0, LyricSizeCombo.SelectedIndex)],
             ExportMp3 = exportMp3,
             ExportMp4 = exportMp4,
         };
