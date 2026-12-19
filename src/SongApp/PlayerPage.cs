@@ -4,8 +4,11 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -14,8 +17,11 @@ namespace SongApp;
 
 /// <summary>
 /// 播放页: 拖入 mp3/mp4 等歌曲文件, 自动生成可定位歌词。
-/// 画面与 MP4 制作完全一致: 复用 Renderer (1080x1920 版式、封面模糊背景、
-/// 整行高亮、0.55s 过渡), 60fps 刷新。点歌词行跳到那句。
+/// 电脑端按窗口比例自适应排版, 不复用手机竖屏 MP4 的 1080x1920 画布:
+/// 宽/中等窗口 = 左封面/歌名 + 右歌词; 窄窗口 = 封面歌名横排在上 + 歌词在下。
+/// 播放列表不常驻占位, 做成按钮, 点了从右侧弹出层。封面模糊背景铺满
+/// 整个播放区, 歌词字号/行距随窗口高度缩放, 整行高亮、0.55s 平滑滚动,
+/// 点歌词行跳到那句。MP4 导出仍是竖屏版式 (Renderer), 与播放页无关。
 /// 对齐结果缓存到软件目录单独的「歌词缓存」文件夹 (与输出 MP3/MP4 分开),
 /// 同一首歌秒开。同步完成前不播放, 就绪后自动开始。
 /// </summary>
@@ -23,14 +29,11 @@ public class PlayerPage : UserControl
 {
     readonly MediaPlayer _player = new();
     readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
-    readonly Image _screen = new() { Stretch = Stretch.Uniform };
-    readonly WriteableBitmap _bmp = new(Renderer.W, Renderer.H, 96, 96,
-        PixelFormats.Bgra32, null);
     readonly Button _playBtn = new() { Content = "▶ 播放", Padding = new Thickness(18, 7, 18, 7) };
     readonly Slider _seek = new() { Minimum = 0, Maximum = 1 };
     readonly TextBlock _timeLabel = new() { Text = "0:00 / 0:00", VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock _status = new() { Text = "把 mp3 / mp4 等歌曲文件拖进来，自动生成可定位歌词", TextWrapping = TextWrapping.Wrap };
-    readonly ListBox _playlist = new() { Height = 110 };
+    readonly ListBox _playlist = new();
     readonly TextBlock _placeholder = new()
     {
         Text = "♪\n\n把歌曲拖进来\n自动生成可定位歌词，点歌词行跳转",
@@ -40,8 +43,84 @@ public class PlayerPage : UserControl
         VerticalAlignment = VerticalAlignment.Center,
     };
 
-    Renderer _renderer;
+    // 自适应舞台: 模糊背景铺满 + 内容网格按窗口宽度切换三档布局
+    readonly Grid _mainGrid = new();
+    readonly Grid _contentGrid = new();
+    // 背景图在切歌时预模糊成小图 (见 MakeBlurredBackground), 播放时只是静态图,
+    // 不能挂实时 BlurEffect: 全窗口大半径模糊会让每帧歌词刷新都重算, 非常卡
+    readonly Image _bgImage = new()
+    {
+        Stretch = Stretch.UniformToFill,
+        Opacity = 0.6,
+    };
+    readonly Grid _coverPanel = new();
+    readonly Border _coverBorder = new()
+    {
+        CornerRadius = new CornerRadius(20),
+        Background = new SolidColorBrush(Color.FromRgb(0x2B, 0x23, 0x1D)),
+        Effect = new DropShadowEffect
+        {
+            BlurRadius = 34, ShadowDepth = 10, Direction = 270,
+            Color = Colors.Black, Opacity = 0.55,
+        },
+    };
+    readonly TextBlock _coverNote = new()
+    {
+        Text = "♪", FontSize = 54, FontWeight = FontWeights.Bold,
+        Foreground = Brushes.White,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+    readonly StackPanel _infoStack = new();
+    readonly TextBlock _titleText = new() { FontSize = 26, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap };
+    readonly TextBlock _artistText = new() { FontSize = 16, Margin = new Thickness(0, 7, 0, 0), TextWrapping = TextWrapping.Wrap };
+    readonly TextBlock _albumText = new() { FontSize = 13, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
+    readonly Border _infoDivider = new() { Width = 48, Height = 3, CornerRadius = new CornerRadius(1.5), Margin = new Thickness(0, 14, 0, 0) };
+    readonly Grid _lyricPanel = new();
+    readonly Canvas _lyricCanvas = new() { ClipToBounds = true, Background = Brushes.Transparent };
+    readonly TextBlock _markerText = new()
+    {
+        FontSize = 13, HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 14, 22, 0),
+        Visibility = Visibility.Collapsed,
+    };
+    readonly Button _playlistBtn = new()
+    {
+        Content = "☰ 播放列表", Padding = new Thickness(16, 7, 16, 7),
+        Margin = new Thickness(8, 0, 0, 0),
+    };
+    readonly Border _playlistBorder = new()
+    {
+        CornerRadius = new CornerRadius(18), ClipToBounds = true,
+        HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Stretch,
+        Width = 340, Margin = new Thickness(16),
+        Visibility = Visibility.Collapsed, Opacity = 0,
+        RenderTransform = new TranslateTransform(28, 0),
+        Effect = new DropShadowEffect
+        {
+            BlurRadius = 36, ShadowDepth = 8, Direction = 270,
+            Color = Colors.Black, Opacity = 0.6,
+        },
+    };
+    bool _playlistOpen;
+    bool _renderQueued;
+    // 滚轮浏览歌词: _browseCenter 是用户滚到的行位置, 停滚 2.5 秒后
+    // 用 0.45 秒平滑动画跳回当前行
+    bool _browseActive, _returning;
+    double _browseCenter, _returnFrom;
+    DateTime _lastWheelAt, _returnStartAt;
+    double _lastRenderT = double.NaN;
+    readonly List<TextBlock> _pool = new();
+    readonly double[] _poolW = new double[15];
+    readonly double[] _poolH = new double[15];
+    readonly double[] _poolFit = new double[15];
+    int _layoutMode = -1;
+    double _lastCurSize;
+
     LyricData _lyric;
+    List<double> _singEnds;
+    double _duration;
     List<string> _queue = new();
     int _queueIndex = -1;
     string _currentFile;
@@ -50,6 +129,28 @@ public class PlayerPage : UserControl
     // _playGen 让快速切歌时旧任务的状态/结果/报错不再覆盖新歌
     bool _ready;
     int _playGen;
+
+    static FontFamily _serif;
+    static FontFamily Serif
+    {
+        get
+        {
+            if (_serif != null) return _serif;
+            try
+            {
+                string dir = Path.Combine(AppContext.BaseDirectory, "fonts")
+                    + Path.DirectorySeparatorChar;
+                foreach (var fam in Fonts.GetFontFamilies(dir))
+                    if (fam.Source.Contains("Noto", StringComparison.OrdinalIgnoreCase)
+                        || fam.FamilyNames.Values.Any(n =>
+                            n.Contains("Noto Serif", StringComparison.OrdinalIgnoreCase)))
+                    { _serif = fam; return _serif; }
+            }
+            catch { }
+            _serif = new FontFamily("Microsoft YaHei UI, Microsoft YaHei");
+            return _serif;
+        }
+    }
 
     public PlayerPage()
     {
@@ -60,10 +161,9 @@ public class PlayerPage : UserControl
         _timeLabel.Foreground = (Brush)FindResource("TextBrush");
         _timeLabel.FontSize = 13;
         _placeholder.Foreground = (Brush)FindResource("MutedBrush");
-        _playlist.Background = (Brush)FindResource("PanelBrush");
+        _playlist.Background = Brushes.Transparent;
         _playlist.Foreground = (Brush)FindResource("TextBrush");
-        _playlist.BorderBrush = (Brush)FindResource("BorderBrush");
-        _playlist.BorderThickness = new Thickness(1);
+        _playlist.BorderThickness = new Thickness(0);
         _playlist.Padding = new Thickness(8, 6, 8, 6);
         _playlist.FontSize = 14;
         // 选中项圆角
@@ -85,6 +185,14 @@ public class PlayerPage : UserControl
         selText.Setters.Add(new System.Windows.Setter(
             ListBoxItem.ForegroundProperty, Brushes.White));
         itemTemplate.Triggers.Add(selText);
+        // 长文件名省略号截断, 不横向滚动、不溢出列表框
+        ScrollViewer.SetHorizontalScrollBarVisibility(_playlist, ScrollBarVisibility.Disabled);
+        var itemData = new DataTemplate();
+        var txtFactory = new System.Windows.FrameworkElementFactory(typeof(TextBlock));
+        txtFactory.SetBinding(TextBlock.TextProperty, new Binding());
+        txtFactory.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        itemData.VisualTree = txtFactory;
+        _playlist.ItemTemplate = itemData;
         _playlist.ItemContainerStyle = new Style(typeof(ListBoxItem))
         {
             Setters =
@@ -93,9 +201,6 @@ public class PlayerPage : UserControl
                 new Setter(ListBoxItem.ForegroundProperty, (Brush)FindResource("TextBrush")),
             },
         };
-        _playlist.Margin = new Thickness(0, 8, 0, 0);
-        _screen.Source = _bmp;
-        _screen.MouseLeftButtonDown += OnScreenClick;
         _playBtn.Click += (_, _) => TogglePlay();
         var openBtn = new Button { Content = "打开歌曲", Padding = new Thickness(16, 7, 16, 7), Style = (Style)FindResource("GhostButton"), Margin = new Thickness(0, 0, 8, 0) };
         openBtn.Click += (_, _) =>
@@ -121,8 +226,14 @@ public class PlayerPage : UserControl
         };
         _playlist.MouseDoubleClick += (_, _) =>
         {
-            if (_playlist.SelectedIndex >= 0) PlayAt(_playlist.SelectedIndex);
+            if (_playlist.SelectedIndex >= 0)
+            {
+                PlayAt(_playlist.SelectedIndex);
+                TogglePlaylist(false);
+            }
         };
+        _playlistBtn.Style = (Style)FindResource("GhostButton");
+        _playlistBtn.Click += (_, _) => TogglePlaylist();
         _player.MediaEnded += (_, _) => PlayAt(_queueIndex + 1);
         _timer.Tick += OnTick;
 
@@ -130,35 +241,107 @@ public class PlayerPage : UserControl
         var btns = new StackPanel { Orientation = Orientation.Horizontal };
         btns.Children.Add(openBtn); btns.Children.Add(prevBtn);
         btns.Children.Add(_playBtn); btns.Children.Add(nextBtn);
+        btns.Children.Add(_playlistBtn);
         DockPanel.SetDock(btns, Dock.Left);
         DockPanel.SetDock(_timeLabel, Dock.Right);
         controls.Children.Add(btns);
         controls.Children.Add(_timeLabel);
         controls.Children.Add(_seek);
 
-        var root = new DockPanel { Margin = new Thickness(0, 16, 0, 0) };
+        // 封面 + 歌名/歌手/专辑
+        _titleText.FontFamily = Serif;
+        _titleText.Foreground = Brushes.White;
+        _artistText.Foreground = new SolidColorBrush(Color.FromRgb(0xEB, 0xEB, 0xEB));
+        _albumText.Foreground = new SolidColorBrush(Color.FromRgb(0xBE, 0xBE, 0xBE));
+        _infoDivider.Background = (Brush)FindResource("AccentGradient");
+        _infoStack.Children.Add(_titleText);
+        _infoStack.Children.Add(_artistText);
+        _infoStack.Children.Add(_albumText);
+        _infoStack.Children.Add(_infoDivider);
+        _coverBorder.Child = _coverNote;
+        _coverPanel.Children.Add(_coverBorder);
+        _coverPanel.Children.Add(_infoStack);
+
+        // 歌词区: 行池复用, 位置/透明度/缩放由 RenderLyrics 按窗口尺寸算
+        for (int i = 0; i < _pool.Count + 15 && _pool.Count < 15; i++)
+        {
+            var tb = new TextBlock
+            {
+                FontFamily = Serif,
+                Foreground = Brushes.White,
+                TextAlignment = TextAlignment.Center,
+                Cursor = Cursors.Hand,
+                Tag = -1,
+                Visibility = Visibility.Collapsed,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new ScaleTransform(1, 1),
+            };
+            tb.MouseLeftButtonDown += (_, e) =>
+            {
+                if (tb.Tag is int line && line >= 0) { SeekToLine(line); e.Handled = true; }
+            };
+            _pool.Add(tb);
+            _lyricCanvas.Children.Add(tb);
+        }
+        _markerText.Foreground = new SolidColorBrush(Color.FromRgb(0xC8, 0xC8, 0xC8));
+        _lyricPanel.Children.Add(_lyricCanvas);
+        _lyricPanel.Children.Add(_markerText);
+        _lyricCanvas.MouseLeftButtonDown += OnLyricCanvasClick;
+        _lyricPanel.MouseWheel += OnLyricWheel;
+        _lyricCanvas.SizeChanged += (_, _) => ScheduleRenderLyrics();
+
+        // 播放列表 (带标题, 宽窗口时在右侧整列, 不再在底部留一大片空)
+        var playlistGrid = new Grid();
+        playlistGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        playlistGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var playlistTitle = new TextBlock
+        {
+            Text = "播放列表", FontSize = 13, FontWeight = FontWeights.Bold,
+            Foreground = (Brush)FindResource("MutedBrush"),
+            Margin = new Thickness(16, 12, 16, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var playlistClose = new Button
+        {
+            Content = "✕", Padding = new Thickness(10, 2, 10, 2),
+            Style = (Style)FindResource("GhostButton"),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 8, 10, 0),
+        };
+        playlistClose.Click += (_, _) => TogglePlaylist(false);
+        var playlistHeader = new Grid();
+        playlistHeader.Children.Add(playlistTitle);
+        playlistHeader.Children.Add(playlistClose);
+        Grid.SetRow(playlistHeader, 0);
+        Grid.SetRow(_playlist, 1);
+        playlistGrid.Children.Add(playlistHeader);
+        playlistGrid.Children.Add(_playlist);
+        _playlistBorder.Background = new SolidColorBrush(Color.FromArgb(0xF2, 0x21, 0x1B, 0x17));
+        _playlistBorder.BorderBrush = (Brush)FindResource("BorderBrush");
+        _playlistBorder.BorderThickness = new Thickness(1);
+        _playlistBorder.Child = playlistGrid;
+
+        // 舞台: 模糊封面铺满整个播放区 + 压暗层 + 内容
+        RenderOptions.SetBitmapScalingMode(_bgImage, BitmapScalingMode.LowQuality);
+        _mainGrid.Children.Add(_bgImage);
+        _mainGrid.Children.Add(new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0xB8, 0x17, 0x13, 0x10)),
+        });
+        _contentGrid.Children.Add(_coverPanel);
+        _contentGrid.Children.Add(_lyricPanel);
+        _mainGrid.Children.Add(_contentGrid);
+        _mainGrid.Children.Add(_placeholder);
+        _mainGrid.Children.Add(_playlistBorder);
+        _coverPanel.Visibility = Visibility.Collapsed;
+        _lyricPanel.Visibility = Visibility.Collapsed;
+        _mainGrid.SizeChanged += (_, e) => ApplyLayout(e.NewSize.Width, e.NewSize.Height);
+
+        var root = new DockPanel { Margin = new Thickness(0, 14, 0, 0) };
         DockPanel.SetDock(_status, Dock.Top);
         DockPanel.SetDock(controls, Dock.Bottom);
-        var playlistBorder = new Border
-        {
-            CornerRadius = new CornerRadius(18),
-            ClipToBounds = true,
-            Background = (Brush)FindResource("PanelBrush"),
-            BorderBrush = (Brush)FindResource("BorderBrush"),
-            BorderThickness = new Thickness(1),
-            Margin = new Thickness(0, 12, 0, 0),
-            Child = _playlist,
-        };
-        _playlist.Background = Brushes.Transparent;
-        _playlist.BorderThickness = new Thickness(0);
-        _playlist.Margin = new Thickness(0);
-        DockPanel.SetDock(playlistBorder, Dock.Bottom);
         root.Children.Add(_status);
         root.Children.Add(controls);
-        root.Children.Add(playlistBorder);
-        var screenGrid = new Grid();
-        screenGrid.Children.Add(_screen);
-        screenGrid.Children.Add(_placeholder);
         root.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(18),
@@ -166,7 +349,7 @@ public class PlayerPage : UserControl
             Background = (Brush)FindResource("PanelBrush"),
             BorderBrush = (Brush)FindResource("BorderBrush"),
             BorderThickness = new Thickness(1),
-            Child = screenGrid,
+            Child = _mainGrid,
         });
         Content = root;
         ScanOutputFolders();
@@ -176,6 +359,385 @@ public class PlayerPage : UserControl
             if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0)
                 LoadQueue(files.ToList());
         };
+    }
+
+    /// <summary>
+    /// 按播放区实际宽高切换布局。宽 (&gt;=1240) / 中 (&gt;=820): 封面 | 歌词;
+    /// 窄: 封面歌名横排 + 歌词。播放列表是弹出层, 不参与布局。
+    /// 封面边长随窗口高度缩放, 歌词字号/行距在 RenderLyrics 里随高度缩放。
+    /// </summary>
+    void ApplyLayout(double w, double h)
+    {
+        if (w <= 0 || h <= 0) return;
+        int mode = w >= 1240 ? 2 : w >= 820 ? 1 : 0;
+        if (mode != _layoutMode)
+        {
+            _layoutMode = mode;
+            _contentGrid.ColumnDefinitions.Clear();
+            _contentGrid.RowDefinitions.Clear();
+            _coverPanel.ColumnDefinitions.Clear();
+            _coverPanel.RowDefinitions.Clear();
+            if (mode == 2)
+            {
+                _contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(360) });
+                _contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                _contentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                Place(_coverPanel, 0, 0, 1, 1, new Thickness(28, 24, 4, 24));
+                Place(_lyricPanel, 1, 0, 1, 1, new Thickness(4, 10, 16, 10));
+                CoverVertical();
+            }
+            else if (mode == 1)
+            {
+                _contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(310) });
+                _contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                _contentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                Place(_coverPanel, 0, 0, 1, 1, new Thickness(24, 20, 4, 20));
+                Place(_lyricPanel, 1, 0, 1, 1, new Thickness(4, 8, 12, 8));
+                CoverVertical();
+            }
+            else
+            {
+                _contentGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                _contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                _contentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                Place(_coverPanel, 0, 0, 1, 1, new Thickness(20, 16, 20, 4));
+                Place(_lyricPanel, 0, 1, 1, 1, new Thickness(8, 4, 8, 4));
+                // 窄窗口: 封面小图 + 歌名横排
+                _coverPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                _coverPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                _coverPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                Grid.SetColumn(_coverBorder, 0); Grid.SetRow(_coverBorder, 0);
+                Grid.SetColumn(_infoStack, 1); Grid.SetRow(_infoStack, 0);
+                _coverBorder.HorizontalAlignment = HorizontalAlignment.Left;
+                _coverBorder.VerticalAlignment = VerticalAlignment.Center;
+                _infoStack.Margin = new Thickness(18, 0, 0, 0);
+                _infoStack.VerticalAlignment = VerticalAlignment.Center;
+                _titleText.TextAlignment = TextAlignment.Left;
+                _artistText.TextAlignment = TextAlignment.Left;
+                _albumText.TextAlignment = TextAlignment.Left;
+                _infoDivider.HorizontalAlignment = HorizontalAlignment.Left;
+            }
+        }
+        // 封面边长随窗口走, 不固定死
+        double cover = mode switch
+        {
+            2 => Math.Clamp(Math.Min(300, h * 0.52), 190, 300),
+            1 => Math.Clamp(Math.Min(262, h * 0.55), 170, 262),
+            _ => 104,
+        };
+        _coverBorder.Width = cover;
+        _coverBorder.Height = cover;
+        _playlistBorder.Width = Math.Clamp(w * 0.32, 280, 360);
+        ScheduleRenderLyrics();
+    }
+
+    /// <summary>播放列表弹出层: 点按钮从右侧滑出, 再点/点✕/双击选歌收起。</summary>
+    void TogglePlaylist(bool? open = null)
+    {
+        _playlistOpen = open ?? !_playlistOpen;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = TimeSpan.FromMilliseconds(180);
+        if (_playlistOpen)
+        {
+            _playlistBorder.Visibility = Visibility.Visible;
+            _playlistBorder.BeginAnimation(OpacityProperty,
+                new DoubleAnimation(1, dur) { EasingFunction = ease });
+            ((TranslateTransform)_playlistBorder.RenderTransform).BeginAnimation(
+                TranslateTransform.XProperty,
+                new DoubleAnimation(0, dur) { EasingFunction = ease });
+        }
+        else
+        {
+            var fade = new DoubleAnimation(0, dur) { EasingFunction = ease };
+            fade.Completed += (_, _) =>
+            { if (!_playlistOpen) _playlistBorder.Visibility = Visibility.Collapsed; };
+            _playlistBorder.BeginAnimation(OpacityProperty, fade);
+            ((TranslateTransform)_playlistBorder.RenderTransform).BeginAnimation(
+                TranslateTransform.XProperty,
+                new DoubleAnimation(28, dur) { EasingFunction = ease });
+        }
+    }
+
+    void CoverVertical()
+    {
+        _coverPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _coverPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        _coverPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(_coverBorder, 0); Grid.SetRow(_coverBorder, 0);
+        Grid.SetColumn(_infoStack, 0); Grid.SetRow(_infoStack, 1);
+        _coverBorder.HorizontalAlignment = HorizontalAlignment.Center;
+        _coverBorder.VerticalAlignment = VerticalAlignment.Top;
+        _coverPanel.VerticalAlignment = VerticalAlignment.Center;
+        _infoStack.Margin = new Thickness(6, 20, 6, 0);
+        _infoStack.VerticalAlignment = VerticalAlignment.Top;
+        _titleText.TextAlignment = TextAlignment.Center;
+        _artistText.TextAlignment = TextAlignment.Center;
+        _albumText.TextAlignment = TextAlignment.Center;
+        _infoDivider.HorizontalAlignment = HorizontalAlignment.Center;
+    }
+
+    static void Place(UIElement el, int col, int row, int colSpan, int rowSpan, Thickness margin)
+    {
+        Grid.SetColumn(el, col);
+        Grid.SetRow(el, row);
+        Grid.SetColumnSpan(el, colSpan);
+        Grid.SetRowSpan(el, rowSpan);
+        if (el is FrameworkElement fe) fe.Margin = margin;
+    }
+
+    void SetSongVisual(string coverPath, string title, string artist, string album)
+    {
+        try
+        {
+            var cover = LoadBitmap(coverPath, 900);
+            _coverBorder.Background = new ImageBrush(cover) { Stretch = Stretch.UniformToFill };
+            _coverNote.Visibility = Visibility.Collapsed;
+            _bgImage.Source = MakeBlurredBackground(coverPath);
+        }
+        catch
+        {
+            _coverBorder.Background = (Brush)FindResource("AccentGradient");
+            _coverNote.Visibility = Visibility.Visible;
+            _bgImage.Source = null;
+        }
+        _titleText.Text = title;
+        _artistText.Text = artist;
+        _albumText.Text = album ?? "";
+        _albumText.Visibility = string.IsNullOrWhiteSpace(album)
+            ? Visibility.Collapsed : Visibility.Visible;
+        _coverPanel.Visibility = Visibility.Visible;
+        _lyricPanel.Visibility = Visibility.Visible;
+        _placeholder.Visibility = Visibility.Collapsed;
+        foreach (var tb in _pool) tb.Tag = -1;
+        _lastCurSize = 0;
+        ScheduleRenderLyrics();
+    }
+
+    void ClearSongVisual()
+    {
+        _browseActive = false;
+        _returning = false;
+        _lyric = null;
+        _singEnds = null;
+        _bgImage.Source = null;
+        _coverPanel.Visibility = Visibility.Collapsed;
+        _lyricPanel.Visibility = Visibility.Collapsed;
+        _markerText.Visibility = Visibility.Collapsed;
+        foreach (var tb in _pool) { tb.Tag = -1; tb.Visibility = Visibility.Collapsed; }
+    }
+
+    /// <summary>
+    /// 切歌时一次性把封面模糊成 480x320 小图当背景, 之后每帧只是贴静态图。
+    /// 实时 BlurEffect 挂全窗口图上是卡顿主因, 不能用。
+    /// </summary>
+    static ImageSource MakeBlurredBackground(string coverPath)
+    {
+        var cover = LoadBitmap(coverPath, 360);
+        const int bw = 480, bh = 320;
+        double scale = Math.Max((double)bw / cover.PixelWidth,
+                                (double)bh / cover.PixelHeight) * 1.25;
+        double dw = cover.PixelWidth * scale, dh = cover.PixelHeight * scale;
+        var visual = new DrawingVisual { Effect = new BlurEffect { Radius = 30 } };
+        using (var dc = visual.RenderOpen())
+            dc.DrawImage(cover, new Rect((bw - dw) / 2, (bh - dh) / 2, dw, dh));
+        var rtb = new RenderTargetBitmap(bw, bh, 96, 96, PixelFormats.Pbgra32);
+        rtb.Render(visual);
+        rtb.Freeze();
+        return rtb;
+    }
+
+    static BitmapImage LoadBitmap(string path, int decodeWidth)
+    {
+        var bmp = new BitmapImage();
+        bmp.BeginInit();
+        bmp.UriSource = new Uri(Path.GetFullPath(path), UriKind.Absolute);
+        bmp.CacheOption = BitmapCacheOption.OnLoad;
+        bmp.DecodePixelWidth = decodeWidth;
+        bmp.EndInit();
+        bmp.Freeze();
+        return bmp;
+    }
+
+    // ---------- 歌词排版 (整行高亮, 0.55s 平滑滚动, 与 MP4 同节奏) ----------
+    const double Trans = 0.55;
+    static double LyricSpacing(double canvasH) => Math.Clamp(canvasH / 10.5, 48, 84);
+    static double Ease(double p) => p * p * (3 - 2 * p);
+
+    (double offset, Dictionary<int, double> hl, string marker, double markerAlpha) LyricStateAt(double t)
+    {
+        int n = _lyric.Lines.Count;
+        int i = _lyric.Times.BinarySearch(t);
+        i = i >= 0 ? i : ~i - 1;
+        if (i < 0) return (0, new(), "前奏", 1.0);
+        double next = i + 1 < n ? _lyric.Times[i + 1] : _duration;
+        bool longGap = next - _singEnds[i] > 4.0;
+        if (t < _lyric.Times[i] + Trans)
+        {
+            double p = Ease((t - _lyric.Times[i]) / Trans);
+            double prevOff = i > 0 ? i - 1 : 0;
+            var hl = new Dictionary<int, double> { [i] = p };
+            string marker = null; double ma = 0;
+            if (i == 0) { marker = "前奏"; ma = 1 - p; }
+            else if (_lyric.Times[i] - _singEnds[i - 1] > 4.0) { marker = "间奏"; ma = 1 - p; }
+            else hl[i - 1] = 1 - p;
+            return (prevOff + (i - prevOff) * p, hl, marker, ma);
+        }
+        if (t <= _singEnds[i] || !longGap)
+            return (i, new() { [i] = 1.0 }, null, 0);
+        string mk = i + 1 < n ? "间奏" : "尾奏";
+        if (t < _singEnds[i] + Trans)
+        {
+            double p = Ease((t - _singEnds[i]) / Trans);
+            return (i, new() { [i] = 1 - p }, mk, p);
+        }
+        return (i, new(), mk, 1.0);
+    }
+
+    void ScheduleRenderLyrics()
+    {
+        if (_renderQueued) return;
+        _renderQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            _renderQueued = false;
+            RenderLyrics(_player.Position.TotalSeconds, force: true);
+        });
+    }
+
+    void RenderLyrics(double t, bool force = false)
+    {
+        // 暂停/静止时时间不变就不重绘 (浏览/跳回动画期间除外)
+        if (!force && !_browseActive && Math.Abs(t - _lastRenderT) < 0.001) return;
+        _lastRenderT = t;
+        double cw = _lyricCanvas.ActualWidth, ch = _lyricCanvas.ActualHeight;
+        if (_lyric == null || _singEnds == null || cw <= 0 || ch <= 0) return;
+        var (curOffset, hl, marker, ma) = LyricStateAt(t);
+        double offset = DisplayOffset(curOffset);
+        double spacing = LyricSpacing(ch);
+        double curSize = Math.Clamp(spacing * 0.40, 22, 32);
+        if (Math.Abs(curSize - _lastCurSize) > 0.5)
+        {
+            _lastCurSize = curSize;
+            foreach (var tb in _pool) tb.Tag = -1;
+        }
+        double maxW = Math.Max(120, cw - 56);
+        int radius = Math.Min(7, (int)Math.Ceiling(ch / 2 / spacing));
+        int lo = Math.Max(0, (int)Math.Floor(offset) - radius);
+        int hi = Math.Min(_lyric.Lines.Count - 1, (int)Math.Ceiling(offset) + radius);
+        int slot = 0;
+        for (int i = lo; i <= hi && slot < _pool.Count; i++, slot++)
+        {
+            var tb = _pool[slot];
+            if (tb.Tag is not int tag || tag != i)
+            {
+                tb.Tag = i;
+                tb.Text = _lyric.Lines[i];
+                tb.FontSize = curSize;
+                tb.FontWeight = FontWeights.Bold;
+                // 必须先设为可见再量宽: Collapsed 元素 Measure 结果是 0,
+                // 拿 0 宽算居中会把行左边缘放到画布中心, 整行右偏被裁
+                // (首次打开全行如此, 改窗口大小后重测才恢复)
+                tb.Visibility = Visibility.Visible;
+                tb.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                _poolW[slot] = tb.DesiredSize.Width;
+                _poolH[slot] = tb.DesiredSize.Height;
+                if (_poolW[slot] <= 0) tb.Tag = -1; // 量到 0 不缓存, 下一帧重测
+                _poolFit[slot] = Math.Min(1.0, maxW / Math.Max(1, _poolW[slot]));
+            }
+            double dist = Math.Abs(i - offset);
+            double y = ch / 2 + (i - offset) * spacing;
+            double wgt = hl.TryGetValue(i, out var w) ? w : 0;
+            double dimOpacity = Math.Clamp(0.62 - 0.11 * dist, 0.14, 0.62);
+            double edge = Math.Clamp((ch / 2 + spacing * 0.4 - Math.Abs(y - ch / 2)) / spacing, 0, 1);
+            tb.Opacity = (dimOpacity + (1 - dimOpacity) * wgt) * edge;
+            var weight = wgt > 0.5 ? FontWeights.Bold : FontWeights.Normal;
+            if (tb.FontWeight != weight) tb.FontWeight = weight;
+            double fit = Math.Min(1.0, maxW / Math.Max(1, _poolW[slot]));
+            double scale = (0.78 + 0.22 * wgt) * fit;
+            ((ScaleTransform)tb.RenderTransform).ScaleX = scale;
+            ((ScaleTransform)tb.RenderTransform).ScaleY = scale;
+            Canvas.SetLeft(tb, (cw - _poolW[slot]) / 2);
+            Canvas.SetTop(tb, y - _poolH[slot] / 2);
+            var vis = edge <= 0.02 ? Visibility.Collapsed : Visibility.Visible;
+            if (tb.Visibility != vis) tb.Visibility = vis;
+        }
+        for (; slot < _pool.Count; slot++)
+        {
+            _pool[slot].Tag = -1;
+            _pool[slot].Visibility = Visibility.Collapsed;
+        }
+        if (marker != null && ma > 0.02)
+        {
+            _markerText.Text = marker;
+            _markerText.Opacity = 0.8 * ma;
+            _markerText.Visibility = Visibility.Visible;
+        }
+        else _markerText.Visibility = Visibility.Collapsed;
+    }
+
+    void OnLyricWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_lyric == null || !_ready) return;
+        if (!_browseActive)
+        {
+            var (offset, _, _, _) = LyricStateAt(_player.Position.TotalSeconds);
+            _browseCenter = offset;
+            _browseActive = true;
+        }
+        _returning = false;
+        // 滚轮向下看后面的歌词, 一格约 2.5 行; 触控板小增量按比例累积
+        _browseCenter = Math.Clamp(
+            _browseCenter - e.Delta / 120.0 * 2.5, 0, _lyric.Lines.Count - 1);
+        _lastWheelAt = DateTime.Now;
+        _timer.Start();
+        RenderLyrics(_player.Position.TotalSeconds, force: true);
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// 实际显示的行偏移: 浏览时停在用户滚到的位置, 停滚 2.5 秒后
+    /// 平滑跳回当前行; 平时就是当前行偏移。
+    /// </summary>
+    double DisplayOffset(double currentOffset)
+    {
+        if (!_browseActive) return currentOffset;
+        var now = DateTime.Now;
+        if (!_returning && (now - _lastWheelAt).TotalSeconds > 2.5)
+        {
+            _returning = true;
+            _returnFrom = _browseCenter;
+            _returnStartAt = now;
+        }
+        if (!_returning) return _browseCenter;
+        double p = (now - _returnStartAt).TotalSeconds / 0.45;
+        if (p >= 1)
+        {
+            _browseActive = false;
+            _returning = false;
+            return currentOffset;
+        }
+        return _returnFrom + (currentOffset - _returnFrom) * Ease(p);
+    }
+
+    void SeekToLine(int line)
+    {
+        if (_lyric == null || !_ready) return;
+        _browseActive = false;
+        _returning = false;
+        line = Math.Clamp(line, 0, _lyric.Times.Count - 1);
+        _player.Position = TimeSpan.FromSeconds(Math.Max(0, _lyric.Times[line] - 0.05));
+        if (!_playing) TogglePlay();
+        RenderLyrics(_player.Position.TotalSeconds, force: true);
+    }
+
+    void OnLyricCanvasClick(object sender, MouseButtonEventArgs e)
+    {
+        if (_lyric == null || _lyricCanvas.ActualHeight <= 0) return;
+        double ch = _lyricCanvas.ActualHeight;
+        double spacing = LyricSpacing(ch);
+        var (offset, _, _, _) = LyricStateAt(_player.Position.TotalSeconds);
+        int line = (int)Math.Round(offset + (e.GetPosition(_lyricCanvas).Y - ch / 2) / spacing);
+        SeekToLine(line);
     }
 
     // 自动同步输出文件夹: MP3/MP4 同名只取一个 (优先 MP3)。
@@ -208,6 +770,7 @@ public class PlayerPage : UserControl
             }
             _queue = seen.Values.ToList();
             _queueFromScan = true;
+            _playlistBtn.Content = $"☰ 播放列表 ({_queue.Count})";
             _playlist.Items.Clear();
             foreach (var f in _queue) _playlist.Items.Add(Path.GetFileName(f));
             // 正在播的那首还在列表里就把下标对回去, 上一首/下一首不错位
@@ -225,6 +788,7 @@ public class PlayerPage : UserControl
     {
         _queueFromScan = false;
         _queue = files;
+        _playlistBtn.Content = $"☰ 播放列表 ({_queue.Count})";
         _playlist.Items.Clear();
         foreach (var f in files) _playlist.Items.Add(Path.GetFileName(f));
         PlayAt(0);
@@ -246,8 +810,7 @@ public class PlayerPage : UserControl
         // 同步完成前不播放: 先停旧歌、清旧歌词画面、锁播放键和进度条,
         // 否则点播放键或点上一首的歌词行都能让新歌在同步前先响
         _ready = false;
-        _lyric = null;
-        _renderer = null;
+        ClearSongVisual();
         _player.Stop();
         _player.Open(new Uri(Path.GetFullPath(_currentFile), UriKind.Absolute));
         _player.Pause();
@@ -274,10 +837,10 @@ public class PlayerPage : UserControl
                     var (_, singEnds) = Lyrics.FillCharTimes(
                         lyric.Lines, lyric.Times, lyric.CharTimes, duration);
                     _lyric = lyric;
-                    _renderer = new Renderer(cover, title, artist, album,
-                        lyric.Lines, lyric.Times, lyric.CharTimes, singEnds, duration);
+                    _singEnds = singEnds;
+                    _duration = duration;
+                    SetSongVisual(cover, title, artist, album);
                     _status.Text = $"{artist}《{title}》歌词就绪，点歌词行可定位";
-                    _placeholder.Visibility = Visibility.Collapsed;
                     _ready = true;
                     _playBtn.IsEnabled = true;
                     _seek.IsEnabled = true;
@@ -285,6 +848,7 @@ public class PlayerPage : UserControl
                     _player.Play();
                     _playing = true;
                     _playBtn.Content = "⏸ 暂停";
+                    ScheduleRenderLyrics();
                 });
             }
             catch (Exception ex)
@@ -297,6 +861,7 @@ public class PlayerPage : UserControl
                     _playBtn.IsEnabled = true;
                     _seek.IsEnabled = true;
                     _placeholder.Text = "♪\n\n歌词生成失败\n可点播放手动听";
+                    _placeholder.Visibility = Visibility.Visible;
                     _status.Text = "歌词生成失败: " + ex.Message;
                 });
             }
@@ -315,39 +880,14 @@ public class PlayerPage : UserControl
         double t = _player.Position.TotalSeconds;
         double dur = _player.NaturalDuration.HasTimeSpan
             ? _player.NaturalDuration.TimeSpan.TotalSeconds : 0;
-        if (!_seeking && dur > 0) _seek.Value = t / dur;
-        _timeLabel.Text = $"{Fmt(t)} / {Fmt(dur)}";
-        if (_renderer != null && _renderer.RenderFrame(t))
-        {
-            _bmp.Lock();
-            System.Runtime.InteropServices.Marshal.Copy(
-                _renderer.FrameBuffer, 0, _bmp.BackBuffer, Renderer.W * Renderer.H * 4);
-            _bmp.AddDirtyRect(new Int32Rect(0, 0, Renderer.W, Renderer.H));
-            _bmp.Unlock();
-        }
+        if (!_seeking && dur > 0 && Math.Abs(_seek.Value - t / dur) > 0.0005)
+            _seek.Value = t / dur;
+        string label = $"{Fmt(t)} / {Fmt(dur)}";
+        if (_timeLabel.Text != label) _timeLabel.Text = label;
+        RenderLyrics(t);
     }
 
     static string Fmt(double s) => $"{(int)(s / 60)}:{(int)(s % 60):D2}";
-
-    /// <summary>点歌词行定位: 画面 y 坐标映射到行号, 跳到该行起始时间。</summary>
-    void OnScreenClick(object sender, MouseButtonEventArgs e)
-    {
-        if (_lyric == null || _screen.ActualHeight <= 0) return;
-        var pos = e.GetPosition(_screen);
-        // Image Uniform 缩放: 先换算到 1080x1920 画布坐标
-        double scale = Math.Min(_screen.ActualWidth / Renderer.W,
-                                _screen.ActualHeight / Renderer.H);
-        double offY = (_screen.ActualHeight - Renderer.H * scale) / 2;
-        double canvasY = (pos.Y - offY) / scale;
-        double t = _player.Position.TotalSeconds;
-        int cur = _lyric.Times.BinarySearch(t);
-        cur = cur >= 0 ? cur : Math.Max(0, ~cur - 1);
-        // 当前行中心 y=1130, 行距 98 (与 Renderer 一致)
-        int line = cur + (int)Math.Round((canvasY - 1130) / 98.0);
-        line = Math.Clamp(line, 0, _lyric.Times.Count - 1);
-        _player.Position = TimeSpan.FromSeconds(Math.Max(0, _lyric.Times[line] - 0.05));
-        if (!_playing) TogglePlay();
-    }
 
     // ---------- 对齐 + 缓存 ----------
     // 对齐逻辑/参数一变就升这个版本, 否则旧缓存 (如 -mc 0 全模型时偏快的

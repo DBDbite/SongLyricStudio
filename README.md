@@ -1,4 +1,4 @@
-# SongLyricStudio v1.1.0
+# SongLyricStudio v1.1.1
 
 把一首歌的音频文件做成 **320kbps MP3（带封面）** 和 **竖屏同步歌词 MP4** 的桌面软件，提供 Windows 与 Linux 两个版本。
 
@@ -10,12 +10,12 @@
 
 成品包在 [Releases](https://github.com/DBDbite/SongLyricStudio/releases) 页面：
 
-- **Windows**：`SongLyricStudio-v1.1.0-windows.zip`，解压即用（自带 ffmpeg、curl、faster-whisper 引擎与 small 模型、字体）
-- **Linux**：`SongLyricStudio-v1.1.0-linux.zip`，解压后运行 `song-lyric-studio`；需系统装有 ffmpeg / ffprobe / curl，歌词对齐需 faster-whisper 环境（见包内说明）
+- **Windows**：`SongLyricStudio-v1.1.1-windows.zip`，解压即用（自带 ffmpeg、curl、faster-whisper 引擎与 small 模型、字体）
+- **Linux**：`SongLyricStudio-v1.1.1-linux.zip`，解压后运行 `song-lyric-studio`；需系统装有 ffmpeg / ffprobe / curl，歌词对齐需 faster-whisper 环境（见包内说明）
 
 ## 功能
 
-- **播放页**：顶部「播放」页签，拖入 mp3/mp4 等歌曲文件自动生成可定位歌词；画面与 MP4 制作一致（封面模糊背景、整行高亮、60fps），点歌词行跳到那句；同步完成前不播放、就绪自动播；同步结果存在软件目录「歌词缓存」文件夹（与输出分开），下次打开直接用；支持播放列表、上一首/下一首、进度拖动
+- **播放页**：顶部「播放」页签，拖入 mp3/mp4 等歌曲文件自动生成可定位歌词；电脑端按窗口比例自适应排版（左封面/右歌词，播放列表做成按钮点开从右侧弹出，封面与歌词字号随窗口缩放，不套用手机竖屏版式；封面模糊背景铺满、整行高亮、0.55 秒平滑滚动），点歌词行跳到那句，鼠标滚轮可滚动查看前后歌词、停滚约 2.5 秒后自动平滑跳回当前行；同步完成前不播放、就绪自动播；同步结果存在软件目录「歌词缓存」文件夹（与输出分开），下次打开直接用；支持播放列表、上一首/下一首、进度拖动
 
 - 拖拽或选择音频文件，支持 m4a / mp3 / flac / wav / ogg / aac / wma / opus / aiff 等常见格式（ffmpeg 解码）
 - 自动读取歌名 / 歌手 / 专辑 / 封面，可手动修改；封面实时预览
