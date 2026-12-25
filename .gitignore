@@ -26,3 +26,4 @@ Desktop.ini
 # Linux 版构建需要子集字体
 !assets/fonts/
 !assets/fonts/*.ttf
+__pycache__/
