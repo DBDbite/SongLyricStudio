@@ -104,9 +104,9 @@ public static class Lyrics
     static string NormName(string s) =>
         CleanChars(T2S.Convert(s ?? "")).ToLowerInvariant();
 
-    // 候选是否可信: 时长差 <=5s, 且歌名或歌手规范化后能对上
-    // (繁简已统一; 拼音/英文名靠歌名对上, 如 Li Zhi《鸵鸟》);
-    // 两者都对不上时只认时长几乎完全一致 (<=1.5s) 的首选结果
+    // 候选是否可信: 时长差 <=5s 且歌名对上; 已知歌手时歌手也必须对上,
+    // 同名翻唱版时长再接近也不许顶替原唱 (曾把李志顶成翻唱者,
+    // 歌词/时间全串版)。歌手是拼音/英文名时靠歌名+时长<=2s 规范化。
     static bool MetaAccept(string candTitle, string candArtist,
         string title, string artist, double durDiff)
     {
@@ -115,9 +115,24 @@ public static class Lyrics
         string ca = NormName(candArtist), a = NormName(artist);
         bool titleOk = ct.Length > 0 && t.Length > 0 &&
             (ct.Contains(t) || t.Contains(ct));
-        bool artistOk = ca.Length > 0 && a.Length > 0 &&
+        if (!titleOk) return false;
+        bool artistKnown = a.Length > 0 && artist != "未知歌手";
+        if (!artistKnown) return true;
+        bool artistOk = ca.Length > 0 &&
             (ca.Contains(a) || a.Contains(ca));
-        return titleOk || artistOk || durDiff <= 1.5;
+        if (artistOk) return true;
+        bool latinArtist = artist.All(c => c < 128);
+        return latinArtist && durDiff <= 2;
+    }
+
+    // 已知歌手时, 歌手对不上的候选重罚 (歌词搜索排序用)
+    static double ArtistPenalty(string candArtist, string artist)
+    {
+        string ca = NormName(candArtist), a = NormName(artist);
+        if (a.Length == 0 || artist == "未知歌手") return 0;
+        if (ca.Length > 0 && (ca.Contains(a) || a.Contains(ca))) return 0;
+        if (artist.All(c => c < 128)) return 50;
+        return 500;
     }
 
     static bool IsCoverVersion(string name) =>
@@ -226,101 +241,127 @@ public static class Lyrics
     }
 
     // ---------- 网易云联网搜歌词 (中文歌覆盖最全) ----------
-    public static LyricData SearchNetEase(string title, string artist, double duration,
-        Action<string> log)
+    // 每源返回多首候选 (不同歌手), 由调用方逐份与音频核对选版:
+    // 只取时长最接近的一首会被同名翻唱版顶替原唱。
+    public static List<LyricData> SearchNetEaseCandidates(string title, string artist,
+        double duration, Action<string> log)
     {
+        var results = new List<LyricData>();
         string tmp = Path.Combine(Path.GetTempPath(), "netease-" + Guid.NewGuid().ToString("N") + ".json");
         try
         {
             log("联网搜索歌词 (网易云)…");
             string q = Uri.EscapeDataString(title + " " + artist);
-            if (!Tools.CurlGet($"https://music.163.com/api/search/get?s={q}&type=1&offset=0&limit=10", tmp, log, 20))
-                return null;
+            if (!Tools.CurlGet($"https://music.163.com/api/search/get?s={q}&type=1&offset=0&limit=20", tmp, log, 20))
+                return results;
             using var doc = JsonDocument.Parse(File.ReadAllText(tmp));
             if (!doc.RootElement.TryGetProperty("result", out var result) ||
                 !result.TryGetProperty("songs", out var songs))
-            { log("网易云没搜到"); return null; }
-            long bestId = 0; double bestScore = double.MaxValue; string hitName = "";
+            { log("网易云没搜到"); return results; }
+            var ranked = new List<(double score, long id, string name, string art)>();
             foreach (var song in songs.EnumerateArray())
             {
                 string name = song.GetProperty("name").GetString() ?? "";
+                string art = song.TryGetProperty("artists", out var ars) &&
+                    ars.GetArrayLength() > 0
+                    ? ars[0].GetProperty("name").GetString() ?? "" : "";
                 double dur = song.TryGetProperty("duration", out var d) ? d.GetDouble() / 1000.0 : 0;
-                double score = Math.Abs(dur - duration) +
+                double score = Math.Abs(dur - duration) + ArtistPenalty(art, artist) +
                     (name.Contains(title) || title.Contains(name) ? 0 : 1000);
-                if (score < bestScore)
-                { bestScore = score; bestId = song.GetProperty("id").GetInt64(); hitName = name; }
+                if (score < 1000)
+                    ranked.Add((score, song.GetProperty("id").GetInt64(), name, art));
             }
-            if (bestId == 0 || bestScore > 1000) { log("网易云没搜到匹配的歌"); return null; }
-            if (!Tools.CurlGet($"https://music.163.com/api/song/lyric?id={bestId}&lv=1&kv=1&tv=-1", tmp, log, 20))
-                return null;
-            using var ldoc = JsonDocument.Parse(File.ReadAllText(tmp));
-            string lrc = ldoc.RootElement.TryGetProperty("lrc", out var l) &&
-                         l.TryGetProperty("lyric", out var ly) ? ly.GetString() : null;
-            if (string.IsNullOrWhiteSpace(lrc)) { log("网易云这首没歌词"); return null; }
-            if (TryParseLrc(lrc, out var lines, out var times) && lines.Count > 3)
+            var seen = new HashSet<string>();
+            foreach (var c in ranked.OrderBy(r => r.score))
             {
-                log($"网易云命中同步歌词: 《{hitName}》{lines.Count} 行");
-                return new LyricData { Lines = lines, Times = times, Source = "网易云同步歌词" };
+                if (results.Count >= 5) break;
+                if (!seen.Add(c.art + "|" + c.name)) continue;
+                if (!Tools.CurlGet($"https://music.163.com/api/song/lyric?id={c.id}&lv=1&kv=1&tv=-1", tmp, log, 20))
+                    continue;
+                using var ldoc = JsonDocument.Parse(File.ReadAllText(tmp));
+                string lrc = ldoc.RootElement.TryGetProperty("lrc", out var l) &&
+                             l.TryGetProperty("lyric", out var ly) ? ly.GetString() : null;
+                if (string.IsNullOrWhiteSpace(lrc)) continue;
+                string src = $"网易云同步歌词 ({c.art}《{c.name}》)";
+                if (TryParseLrc(lrc, out var lines, out var times) && lines.Count > 3)
+                    results.Add(new LyricData { Lines = lines, Times = times, Source = src });
+                else
+                    results.Add(new LyricData { Lines = PlainLines(lrc), Source = src });
             }
-            return new LyricData { Lines = PlainLines(lrc), Source = "网易云歌词" };
+            log($"网易云候选歌词 {results.Count} 份");
+            return results;
         }
-        catch (Exception ex) { log("网易云搜索异常: " + ex.Message); return null; }
+        catch (Exception ex) { log("网易云搜索异常: " + ex.Message); return results; }
         finally { try { File.Delete(tmp); } catch { } }
     }
 
     // ---------- 酷狗联网搜歌词 (KRC 逐字, 转逐行) ----------
-    public static LyricData SearchKugou(string title, string artist, double duration,
-        Action<string> log)
+    public static List<LyricData> SearchKugouCandidates(string title, string artist,
+        double duration, Action<string> log)
     {
+        var results = new List<LyricData>();
         string tmp = Path.Combine(Path.GetTempPath(), "kugou-" + Guid.NewGuid().ToString("N") + ".json");
         try
         {
             log("联网搜索歌词 (酷狗)…");
             string q = Uri.EscapeDataString(title + " " + artist);
-            if (!Tools.CurlGet($"http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword={q}&page=1&pagesize=10", tmp, log, 20))
-                return null;
+            if (!Tools.CurlGet($"http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword={q}&page=1&pagesize=20", tmp, log, 20))
+                return results;
             using var doc = JsonDocument.Parse(File.ReadAllText(tmp));
-            string bestHash = null; double bestScore = double.MaxValue; string hitName = "";
+            var ranked = new List<(double score, string hash, string name, string art)>();
             foreach (var song in doc.RootElement.GetProperty("data").GetProperty("info").EnumerateArray())
             {
                 string name = song.GetProperty("songname").GetString() ?? "";
+                string art = song.TryGetProperty("singername", out var sn)
+                    ? sn.GetString() ?? "" : "";
                 double dur = song.TryGetProperty("duration", out var d) ? d.GetDouble() : 0;
-                double score = Math.Abs(dur - duration) +
+                double score = Math.Abs(dur - duration) + ArtistPenalty(art, artist) +
                     (name.Contains(title) || title.Contains(name) ? 0 : 1000);
-                if (score < bestScore)
-                { bestScore = score; bestHash = song.GetProperty("hash").GetString(); hitName = name; }
+                if (score < 1000)
+                    ranked.Add((score, song.GetProperty("hash").GetString(), name, art));
             }
-            if (bestHash == null || bestScore > 1000) { log("酷狗没搜到匹配的歌"); return null; }
-            string kw = Uri.EscapeDataString(title);
-            if (!Tools.CurlGet($"http://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword={kw}&duration={(int)(duration * 1000)}&hash={bestHash}", tmp, log, 20))
-                return null;
-            using var cdoc = JsonDocument.Parse(File.ReadAllText(tmp));
-            var cand = cdoc.RootElement.GetProperty("candidates")[0];
-            string id = cand.GetProperty("id").GetString();
-            string key = cand.GetProperty("accesskey").GetString();
-            if (!Tools.CurlGet($"http://lyrics.kugou.com/download?ver=1&client=pc&id={id}&accesskey={key}&fmt=krc&charset=utf8", tmp, log, 20))
-                return null;
-            using var kdoc = JsonDocument.Parse(File.ReadAllText(tmp));
-            string content = kdoc.RootElement.GetProperty("content").GetString();
-            string krc = DecodeKrc(Convert.FromBase64String(content));
-            // KRC 行: [startMs,durMs]<off,dur,0>字... 转 LRC
-            var lines = new List<string>(); var times = new List<double>();
-            foreach (var raw in krc.Split('\n'))
+            var seen = new HashSet<string>();
+            foreach (var c in ranked.OrderBy(r => r.score))
             {
-                var m = System.Text.RegularExpressions.Regex.Match(raw.Trim(),
-                    @"^\[(\d+),\d+\](.*)$");
-                if (!m.Success) continue;
-                string text = System.Text.RegularExpressions.Regex.Replace(
-                    m.Groups[2].Value, @"<\d+,\d+,\d+>", "").Trim();
-                if (text.Length == 0) continue;
-                lines.Add(T2S.Convert(text));
-                times.Add(long.Parse(m.Groups[1].Value) / 1000.0);
+                if (results.Count >= 5) break;
+                if (!seen.Add(c.art + "|" + c.name)) continue;
+                string kw = Uri.EscapeDataString(title);
+                if (!Tools.CurlGet($"http://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword={kw}&duration={(int)(duration * 1000)}&hash={c.hash}", tmp, log, 20))
+                    continue;
+                using var cdoc = JsonDocument.Parse(File.ReadAllText(tmp));
+                var cands = cdoc.RootElement.GetProperty("candidates");
+                if (cands.GetArrayLength() == 0) continue;
+                var cand = cands[0];
+                string id = cand.GetProperty("id").GetString();
+                string key = cand.GetProperty("accesskey").GetString();
+                if (!Tools.CurlGet($"http://lyrics.kugou.com/download?ver=1&client=pc&id={id}&accesskey={key}&fmt=krc&charset=utf8", tmp, log, 20))
+                    continue;
+                using var kdoc = JsonDocument.Parse(File.ReadAllText(tmp));
+                string content = kdoc.RootElement.GetProperty("content").GetString();
+                string krc = DecodeKrc(Convert.FromBase64String(content));
+                var lines = new List<string>(); var times = new List<double>();
+                foreach (var raw in krc.Split('\n'))
+                {
+                    var m = System.Text.RegularExpressions.Regex.Match(raw.Trim(),
+                        @"^\[(\d+),\d+\](.*)$");
+                    if (!m.Success) continue;
+                    string text = System.Text.RegularExpressions.Regex.Replace(
+                        m.Groups[2].Value, @"<\d+,\d+,\d+>", "").Trim();
+                    if (text.Length == 0) continue;
+                    lines.Add(T2S.Convert(text));
+                    times.Add(long.Parse(m.Groups[1].Value) / 1000.0);
+                }
+                if (lines.Count <= 3) continue;
+                results.Add(new LyricData
+                {
+                    Lines = lines, Times = times,
+                    Source = $"酷狗同步歌词 ({c.art}《{c.name}》)",
+                });
             }
-            if (lines.Count <= 3) { log("酷狗歌词为空"); return null; }
-            log($"酷狗命中同步歌词: 《{hitName}》{lines.Count} 行");
-            return new LyricData { Lines = lines, Times = times, Source = "酷狗同步歌词" };
+            log($"酷狗候选歌词 {results.Count} 份");
+            return results;
         }
-        catch (Exception ex) { log("酷狗搜索异常: " + ex.Message); return null; }
+        catch (Exception ex) { log("酷狗搜索异常: " + ex.Message); return results; }
         finally { try { File.Delete(tmp); } catch { } }
     }
 

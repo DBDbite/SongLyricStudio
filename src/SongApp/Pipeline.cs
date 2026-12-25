@@ -35,8 +35,12 @@ public static class Pipeline
             title = Path.GetFileNameWithoutExtension(opt.Input);
         if (string.IsNullOrWhiteSpace(artist)) artist = "未知歌手";
         string picUrl;
+        bool artistUnknown = artist == "未知歌手";
         (title, artist, var matchedAlbum, picUrl) =
             Lyrics.MatchMeta(title, artist, info.Duration, log);
+        // 原文件没歌手信息时, 时长匹配到的可能是翻唱版, 不拿它冒充歌手;
+        // 专辑/封面照用, 歌手保持未知, 歌词靠内容核对选版
+        if (artistUnknown) artist = "未知歌手";
         if (string.IsNullOrWhiteSpace(album)) album = matchedAlbum;
         log($"{artist}《{title}》专辑《{album}》时长 {info.Duration:F1}s 格式 {info.AudioCodec}");
 
@@ -187,33 +191,105 @@ public static class Pipeline
         }
         if (lyric == null)
         {
-            // 三源逐个试, 每份歌词都和歌曲内容核对: 转写一遍算匹配率,
-            // 低于 35% 判定不是这首歌的歌词, 换下一个源
+            // 三源都取来逐份核对再选最好的, 不再首个过线就用:
+            // 同名翻唱版歌词大半相似, 35% 门槛拦不住串版。
+            // 核对 = 转写匹配率 + 同步时间与人声起句的偏移;
+            // 匹配率 >=55% 才算这首歌, 偏移超 0.8s 整体平移校正。
             List<(char, double, double)> verifyChars = null;
-            foreach (var search in new Func<LyricData>[]
-                     {
-                         () => Lyrics.SearchNetEase(title, artist, info.Duration, log),
-                         () => Lyrics.SearchKugou(title, artist, info.Duration, log),
-                         () => Lyrics.SearchLrclib(title, artist, info.Duration, log),
-                     })
+            LyricData best = null; double bestAvg = 0; LyricData unverified = null;
+            var candidates = new List<LyricData>();
+            candidates.AddRange(Lyrics.SearchNetEaseCandidates(title, artist, info.Duration, log));
+            candidates.AddRange(Lyrics.SearchKugouCandidates(title, artist, info.Duration, log));
+            var lrclib = Lyrics.SearchLrclib(title, artist, info.Duration, log);
+            if (lrclib != null) candidates.Add(lrclib);
+            foreach (var cand in candidates)
             {
-                var cand = search();
                 if (cand == null || cand.Lines.Count == 0) continue;
                 try
                 {
                     verifyChars ??= Lyrics.WhisperChars(opt.Input, log,
                         p => progress("核对歌词", 0.15 + p * 0.05), "small");
-                    var (_, ratios, _) = Lyrics.AlignLines(cand.Lines, verifyChars);
+                    var (aligned, ratios, _) = Lyrics.AlignLines(cand.Lines, verifyChars);
                     double avg = ratios.Count > 0 ? ratios.Average() : 0;
-                    log($"歌词核对: {cand.Source} 与歌曲匹配率 {avg:P0}");
-                    if (avg >= 0.35) { lyric = cand; break; }
-                    log("匹配率太低, 不是这首歌的歌词, 换下一个源");
+                    double offset = 0;
+                    if (cand.Times.Count == cand.Lines.Count)
+                    {
+                        var diffs = new List<double>();
+                        for (int i = 0; i < cand.Lines.Count; i++)
+                            if (ratios[i] >= 0.8)
+                                diffs.Add(cand.Times[i] - aligned[i]);
+                        if (diffs.Count >= 3)
+                        {
+                            diffs.Sort();
+                            offset = diffs[diffs.Count / 2];
+                        }
+                    }
+                    log($"歌词核对: {cand.Source} 匹配率 {avg:P0}, 时间偏移 {offset:+0.00;-0.00}s");
+                    if (avg < 0.55)
+                    {
+                        log("匹配率太低, 不是这首歌的歌词, 弃用");
+                        continue;
+                    }
+                    // 同步时间与本录音人声差几秒以上 = 翻唱/其他版本的时间轴,
+                    // 平移也救不回逐行节奏, 整份弃用 (曾串版做出垃圾)
+                    if (Math.Abs(offset) > 2.5)
+                    {
+                        log("时间偏移过大, 不是本录音版歌词, 弃用");
+                        continue;
+                    }
+                    if (Math.Abs(offset) > 0.8 && cand.Times.Count == cand.Lines.Count)
+                    {
+                        for (int i = 0; i < cand.Times.Count; i++)
+                            cand.Times[i] = Math.Max(0, cand.Times[i] - offset);
+                        log($"同步时间整体偏移 {offset:+0.00;-0.00}s, 已平移校正");
+                    }
+                    double score = avg - Math.Abs(offset) * 0.01;
+                    if (score > bestAvg) { bestAvg = score; best = cand; }
                 }
                 catch (Exception ex)
                 {
-                    log("歌词核对失败, 直接采用: " + ex.Message);
-                    lyric = cand; break;
+                    // 核对跑不起来时不许盲用联网歌词 (串版就是这么漏的);
+                    // 记下首个候选, 全部核对失败才在最后兜底并明确警告
+                    log("歌词核对失败: " + ex.Message);
+                    unverified ??= cand;
                 }
+            }
+            lyric = best;
+            if (lyric == null && verifyChars != null && verifyChars.Count > 20)
+            {
+                // 联网候选全是翻唱/其他版本时, 用模型转写本录音的歌词兜底,
+                // 词和时间都来自这首歌本身, 好过拿串版歌词凑
+                log("联网歌词均非本录音版, 改用模型转写歌词");
+                var lines = new List<string>(); var times = new List<double>();
+                var cur = new System.Text.StringBuilder();
+                double lineStart = verifyChars[0].Item2, prevEnd = verifyChars[0].Item3;
+                foreach (var (ch, st, en) in verifyChars)
+                {
+                    double gap = st - prevEnd;
+                    if (cur.Length > 0 && (gap > 1.0 || (cur.Length >= 14 && gap > 0.35)))
+                    {
+                        lines.Add(cur.ToString()); times.Add(lineStart);
+                        cur.Clear(); lineStart = st;
+                    }
+                    if (cur.Length == 0) lineStart = st;
+                    cur.Append(ch); prevEnd = en;
+                }
+                if (cur.Length > 0) { lines.Add(cur.ToString()); times.Add(lineStart); }
+                // 尾奏幻觉过滤: 超长合并行、贴着结尾才出现的行删掉
+                for (int i = lines.Count - 1; i >= 0; i--)
+                    if (lines[i].Length > 20 || times[i] > info.Duration - 3)
+                    { lines.RemoveAt(i); times.RemoveAt(i); }
+                lyric = new LyricData
+                {
+                    Lines = lines, Times = times,
+                    Source = "模型转写歌词 (联网歌词均非本录音版)",
+                };
+                lyric.Warnings.Add("联网歌词均非本录音版, 已用模型转写歌词, 个别字可能有误");
+            }
+            if (lyric == null && unverified != null)
+            {
+                log("警告: 歌词未能核对, 采用未核对的联网歌词, 可能串版/时间偏移");
+                lyric = unverified;
             }
         }
         if (lyric == null || lyric.Lines.Count == 0)

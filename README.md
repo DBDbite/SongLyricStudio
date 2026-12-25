@@ -1,4 +1,4 @@
-# SongLyricStudio v1.1.2
+# SongLyricStudio v1.1.3
 
 把一首歌的音频文件做成 **320kbps MP3（带封面）** 和 **竖屏同步歌词 MP4** 的桌面软件，提供 Windows 与 Linux 两个版本。
 
@@ -10,8 +10,8 @@
 
 成品包在 [Releases](https://github.com/DBDbite/SongLyricStudio/releases) 页面：
 
-- **Windows**：`SongLyricStudio-v1.1.2-windows.zip`，解压即用（自带 ffmpeg、curl、faster-whisper 引擎与 small 模型、字体）
-- **Linux**：`SongLyricStudio-v1.1.2-linux.zip`，解压后运行 `song-lyric-studio`；需系统装有 ffmpeg / ffprobe / curl，歌词对齐需 faster-whisper 环境（见包内说明）
+- **Windows**：`SongLyricStudio-v1.1.3-windows.zip`，解压即用（自带 ffmpeg、curl、faster-whisper 引擎与 small 模型、字体）
+- **Linux**：`SongLyricStudio-v1.1.3-linux.zip`，解压后运行 `song-lyric-studio`；需系统装有 ffmpeg / ffprobe / curl，歌词对齐需 faster-whisper 环境（见包内说明）
 
 ## 功能
 
@@ -37,7 +37,7 @@
 3. **联网搜索**：网易云 → 酷狗 → [LRCLIB](https://lrclib.net)，逐个尝试；每份歌词先和歌曲转写核对匹配率，低于 35% 判定不匹配直接换下一个源，不拿错歌词硬凑
 4. **手动粘贴/拖入**：界面歌词框粘贴或拖入 .txt/.lrc
 
-歌名/歌手/专辑/封面自动匹配：拼音、英文名、艺名自动规范为中文名（iTunes 台湾区优先，网易云兜底并跳过翻唱版），封面和专辑一并补齐；全部繁体自动转简体。
+歌名/歌手/专辑/封面自动匹配：拼音、英文名、艺名自动规范为中文名（iTunes 台湾区优先，网易云兜底并跳过翻唱版），封面和专辑一并补齐；全部繁体自动转简体。已知歌手时歌手对不上的同名翻唱版不许顶替原唱；联网歌词每源取多份候选，逐份与音频转写核对匹配率和时间偏移，偏移过大的翻唱版歌词整份弃用，全部非本录音版时改用模型转写本录音歌词并明确警告，不再串版。
 
 纯文本歌词用 [faster-whisper](https://github.com/SYSTRAN/faster-whisper)（small 模型，约 483MB，随成品包附带在 `tools/fw/`，不进仓库）做词级时间戳对齐，整行高亮的时间由此拆分。引擎缺失时降级 whisper.cpp，再不行降级为均匀分布时间并明确提示不准。
 
