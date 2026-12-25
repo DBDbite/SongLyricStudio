@@ -290,8 +290,8 @@ class Renderer:
                 continue
             y = CENTER_Y + (i - offset) * SPACING
             edge = 1.0
-            if y < 770:
-                edge = max(0.0, (y - 715) / 55)
+            if y < 840:
+                edge = max(0.0, (y - 762) / 78)  # 上沿淡入区在分隔线(716)下方, 字顶不压线
             elif y > 1540:
                 edge = max(0.0, (1600 - y) / 60)
             if edge <= 0.02:
@@ -495,13 +495,6 @@ def main():
 
     base_name = f"{artist} - {title}"
     mp3 = out / f"{base_name}.mp3"
-    if not args.skip_mp3:
-        run(["ffmpeg", "-y", "-v", "error", "-i", src, "-i", cover,
-             "-map", "0:a", "-map", "1:v", "-c:a", "libmp3lame", "-b:a", "320k",
-             "-c:v", "mjpeg", "-disposition:v", "attached_pic",
-             "-metadata", f"title={title}", "-metadata", f"artist={artist}",
-             "-metadata", f"album={album}", "-id3v2_version", "3", mp3])
-        print(f"MP3: {mp3} ({mp3.stat().st_size/1e6:.1f}MB)")
 
     char_times = None
     if args.lrc:
@@ -528,10 +521,19 @@ def main():
                    for l, t, e, ct in zip(lines, times, sing_ends, char_times)]},
         ensure_ascii=False, indent=1), encoding="utf-8")
     lrc = out / f"{base_name}-修正时间.lrc"
-    with open(lrc, "w", encoding="utf-8") as f:
-        f.write(f"[ti:{title}]\n[ar:{artist}]\n[al:{album}]\n")
-        for t, line in zip(times, lines):
-            f.write(f"{fmt_lrc_time(t)}{line}\n")
+    lrc_text = f"[ti:{title}]\n[ar:{artist}]\n[al:{album}]\n" + "".join(
+        f"{fmt_lrc_time(t)}{line}\n" for t, line in zip(times, lines))
+    lrc.write_text(lrc_text, encoding="utf-8")
+
+    # MP3 320k 带封面 + 内嵌同步歌词 (USLT 里放 LRC 文本)
+    if not args.skip_mp3:
+        run(["ffmpeg", "-y", "-v", "error", "-i", src, "-i", cover,
+             "-map", "0:a", "-map", "1:v", "-c:a", "libmp3lame", "-b:a", "320k",
+             "-c:v", "mjpeg", "-disposition:v", "attached_pic",
+             "-metadata", f"title={title}", "-metadata", f"artist={artist}",
+             "-metadata", f"album={album}", "-metadata", f"lyrics={lrc_text}",
+             "-id3v2_version", "3", mp3])
+        print(f"MP3: {mp3} ({mp3.stat().st_size/1e6:.1f}MB, 含内嵌同步歌词 {len(lines)} 行)")
 
     mp4 = out / f"{base_name}-同步歌词{'-小文件' if args.small else ''}.mp4"
     if not args.skip_mp4:

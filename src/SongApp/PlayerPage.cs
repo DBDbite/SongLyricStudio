@@ -28,7 +28,7 @@ namespace SongApp;
 public class PlayerPage : UserControl
 {
     readonly MediaPlayer _player = new();
-    readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
+    readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     readonly Button _playBtn = new() { Content = "▶ 播放", Padding = new Thickness(18, 7, 18, 7) };
     readonly Slider _seek = new() { Minimum = 0, Maximum = 1 };
     readonly TextBlock _timeLabel = new() { Text = "0:00 / 0:00", VerticalAlignment = VerticalAlignment.Center };
@@ -236,6 +236,7 @@ public class PlayerPage : UserControl
         _playlistBtn.Click += (_, _) => TogglePlaylist();
         _player.MediaEnded += (_, _) => PlayAt(_queueIndex + 1);
         _timer.Tick += OnTick;
+        CompositionTarget.Rendering += OnRendering;
 
         var controls = new DockPanel { Margin = new Thickness(0, 8, 0, 4) };
         var btns = new StackPanel { Orientation = Orientation.Horizontal };
@@ -274,7 +275,12 @@ public class PlayerPage : UserControl
                 Tag = -1,
                 Visibility = Visibility.Collapsed,
                 RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = new ScaleTransform(1, 1),
+                // 平移+缩放全走 RenderTransform 合成层, 每帧不触发布局重排
+                RenderTransform = new TransformGroup
+                {
+                    Children = { new ScaleTransform(1, 1), new TranslateTransform(0, 0) },
+                },
+                CacheMode = new BitmapCache(),
             };
             tb.MouseLeftButtonDown += (_, e) =>
             {
@@ -560,7 +566,7 @@ public class PlayerPage : UserControl
 
     // ---------- 歌词排版 (整行高亮, 0.45s 过渡起句时启动、零提前, 与 MP4 同节奏) ----------
     const double Trans = 0.45, Lead = 0.0;
-    static double LyricSpacing(double canvasH) => Math.Clamp(canvasH / 10.5, 48, 84);
+    static double LyricSpacing(double canvasH) => Math.Clamp(canvasH / 11.0, 44, 76);
         // 梯形速度曲线: 峰值速度1.22/T（smoothstep为1.5/T），换行帧间变化更小
     static double Ease(double p)
     {
@@ -625,7 +631,7 @@ public class PlayerPage : UserControl
         var (curOffset, hl, marker, ma) = LyricStateAt(t);
         double offset = DisplayOffset(curOffset);
         double spacing = LyricSpacing(ch);
-        double curSize = Math.Clamp(spacing * 0.40, 22, 32);
+        double curSize = Math.Clamp(spacing * 0.34, 18, 26);
         if (Math.Abs(curSize - _lastCurSize) > 0.5)
         {
             _lastCurSize = curSize;
@@ -664,11 +670,13 @@ public class PlayerPage : UserControl
             // 当前行与上下行同字号同字重、只变亮度，字形不变才不闪
             if (tb.FontWeight != FontWeights.Bold) tb.FontWeight = FontWeights.Bold;
             double fit = Math.Min(1.0, maxW / Math.Max(1, _poolW[slot]));
-            double scale = fit;
-            ((ScaleTransform)tb.RenderTransform).ScaleX = scale;
-            ((ScaleTransform)tb.RenderTransform).ScaleY = scale;
-            Canvas.SetLeft(tb, (cw - _poolW[slot]) / 2);
-            Canvas.SetTop(tb, y - _poolH[slot] / 2);
+            var group = (TransformGroup)tb.RenderTransform;
+            var scaleT = (ScaleTransform)group.Children[0];
+            var moveT = (TranslateTransform)group.Children[1];
+            scaleT.ScaleX = fit;
+            scaleT.ScaleY = fit;
+            moveT.X = (cw - _poolW[slot]) / 2;
+            moveT.Y = y - _poolH[slot] / 2;
             var vis = edge <= 0.02 ? Visibility.Collapsed : Visibility.Visible;
             if (tb.Visibility != vis) tb.Visibility = vis;
         }
@@ -895,7 +903,13 @@ public class PlayerPage : UserControl
             _seek.Value = t / dur;
         string label = $"{Fmt(t)} / {Fmt(dur)}";
         if (_timeLabel.Text != label) _timeLabel.Text = label;
-        RenderLyrics(t);
+    }
+
+    // 歌词滚动跟随显示器刷新 (vsync), 不用 16ms 定时器硬刷, 帧间隔均匀才顺滑
+    void OnRendering(object sender, EventArgs e)
+    {
+        if (!_playing && !_browseActive) return;
+        RenderLyrics(_player.Position.TotalSeconds);
     }
 
     static string Fmt(double s) => $"{(int)(s / 60)}:{(int)(s % 60):D2}";

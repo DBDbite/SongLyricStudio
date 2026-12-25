@@ -256,7 +256,7 @@ public class Renderer
             if (dist > 4.6) continue;
             double y = CenterY + (i - offset) * Spacing;
             double edge = 1.0;
-            if (y < 770) edge = Math.Max(0, (y - 715) / 55);
+            if (y < 840) edge = Math.Max(0, (y - 762) / 78); // 上沿淡入区在分隔线(716)下方, 字顶不压线
             else if (y > 1540) edge = Math.Max(0, (1600 - y) / 60);
             if (edge <= 0.02) continue;
             double wgt = hl.TryGetValue(i, out var w) ? w : 0;

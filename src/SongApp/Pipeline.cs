@@ -85,37 +85,10 @@ public static class Pipeline
         string baseName = $"{artist} - {title}";
         var outputs = new List<string>();
 
-        // MP3 320k 带封面
-        if (opt.ExportMp3)
-        {
-        progress("生成 MP3", 0.05);
-        string mp3 = Path.Combine(outMp3, baseName + ".mp3");
-        {
-            var (rc, _, err) = Tools.Run(Tools.Ffmpeg,
-                $"-y -v error -i {Tools.Quote(opt.Input)} -i {Tools.Quote(cover)} " +
-                $"-map 0:a -map 1:v -c:a libmp3lame -b:a 320k -c:v mjpeg " +
-                $"-disposition:v attached_pic -metadata title={Tools.Quote(title)} " +
-                $"-metadata artist={Tools.Quote(artist)} -metadata album={Tools.Quote(album)} " +
-                $"-id3v2_version 3 {Tools.Quote(mp3)}");
-            if (rc != 0) throw new Exception("生成 MP3 失败: " + err);
-            outputs.Add(mp3);
-            log($"MP3 完成: {mp3} ({new FileInfo(mp3).Length / 1e6:F1}MB)");
-        }
-        }
-        if (!opt.ExportMp4)
-        {
-            progress("完成", 1);
-            log($"全部完成, 总用时 {sw.Elapsed.TotalSeconds:F0}s");
-            return outputs;
-        }
-
+        // 先取歌词对齐: MP3 要内嵌同步歌词 (USLT 里放 LRC 文本), MP4/LRC 共用同一份
         var lyric = GetAlignedLyrics(opt, info, artist, title, log, progress);
-
         var (charTimes, singEnds) = Lyrics.FillCharTimes(
             lyric.Lines, lyric.Times, lyric.CharTimes, info.Duration);
-
-        // LRC
-        string lrcPath = Path.Combine(outMp4, baseName + "-修正时间.lrc");
         var sb = new StringBuilder();
         sb.AppendLine($"[ti:{title}]").AppendLine($"[ar:{artist}]").AppendLine($"[al:{album}]");
         for (int i = 0; i < lyric.Lines.Count; i++)
@@ -123,7 +96,37 @@ public static class Pipeline
             double t = lyric.Times[i];
             sb.AppendLine($"[{(int)(t / 60):D2}:{t % 60:00.00}]{lyric.Lines[i]}");
         }
-        File.WriteAllText(lrcPath, sb.ToString(), new UTF8Encoding(false));
+        string lrcText = sb.ToString();
+
+        // MP3 320k 带封面 + 内嵌同步歌词
+        if (opt.ExportMp3)
+        {
+        progress("生成 MP3", 0.35);
+        string mp3 = Path.Combine(outMp3, baseName + ".mp3");
+        {
+            var (rc, _, err) = Tools.Run(Tools.Ffmpeg,
+                $"-y -v error -i {Tools.Quote(opt.Input)} -i {Tools.Quote(cover)} " +
+                $"-map 0:a -map 1:v -c:a libmp3lame -b:a 320k -c:v mjpeg " +
+                $"-disposition:v attached_pic -metadata title={Tools.Quote(title)} " +
+                $"-metadata artist={Tools.Quote(artist)} -metadata album={Tools.Quote(album)} " +
+                $"-metadata lyrics={Tools.Quote(lrcText)} " +
+                $"-id3v2_version 3 {Tools.Quote(mp3)}");
+            if (rc != 0) throw new Exception("生成 MP3 失败: " + err);
+            outputs.Add(mp3);
+            log($"MP3 完成 (含内嵌同步歌词 {lyric.Lines.Count} 行): {mp3} ({new FileInfo(mp3).Length / 1e6:F1}MB)");
+        }
+        }
+        if (!opt.ExportMp4)
+        {
+            progress("完成", 1);
+            log($"全部完成, 总用时 {sw.Elapsed.TotalSeconds:F0}s");
+            foreach (var w in lyric.Warnings) log("注意: " + w);
+            return outputs;
+        }
+
+        // LRC
+        string lrcPath = Path.Combine(outMp4, baseName + "-修正时间.lrc");
+        File.WriteAllText(lrcPath, lrcText, new UTF8Encoding(false));
         outputs.Add(lrcPath);
 
         // MP4 渲染+编码 (NVENC 优先, 失败回退 libx264)
