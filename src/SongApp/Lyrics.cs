@@ -30,6 +30,32 @@ public static class Lyrics
     public static string CleanChars(string s) =>
         Regex.Replace(s ?? "", @"[^0-9A-Za-z\u4e00-\u9fff]", "");
 
+    /// <summary>清洗歌名: 去重名下载后缀「（1）/(1)/[2]」、副本、-同步歌词等,
+    /// 歌名不许带这类玩意进界面/文件名/搜索词。</summary>
+    public static string CleanTitle(string s)
+    {
+        s = (s ?? "").Trim().Replace("-同步歌词", "").Trim();
+        for (int i = 0; i < 3; i++)
+        {
+            string t = Regex.Replace(s,
+                @"[\s_\-]*(?:[（(\[【]\s*\d+\s*[）)\]】]|副本|copy|Copy)$", "").Trim();
+            if (t == s) break;
+            s = t;
+        }
+        return s;
+    }
+
+    // 歌词制作信息行 (编曲/吉他/作词…/♪/《歌名》) 不是歌词, 混进来会
+    // 拉偏对齐与偏移计算, 解析时直接滤掉
+    static bool IsCreditLine(string line)
+    {
+        string t = Regex.Replace(line ?? "", @"\s", "");
+        if (t.Length == 0 || t == "♪" || t == "♫") return true;
+        if (Regex.IsMatch(t, @"^《.+》$")) return true;
+        return Regex.IsMatch(t,
+            @"^(作词|作曲|编曲|制作|制作人|混音|母带|录音|吉他|贝斯|鼓|键盘|和声|演唱|原唱|翻唱|词|曲|MIDI|OP|SP)[:：]");
+    }
+
     // ---------- ffprobe ----------
     public static SongInfo Probe(string path)
     {
@@ -81,7 +107,7 @@ public static class Lyrics
             var m = rx.Match(raw.Trim());
             if (!m.Success) continue;
             string line = m.Groups[3].Value.Trim();
-            if (line.Length == 0) continue;
+            if (line.Length == 0 || IsCreditLine(line)) continue;
             times.Add(int.Parse(m.Groups[1].Value) * 60 +
                       double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture));
             lines.Add(T2S.Convert(line));
@@ -91,7 +117,7 @@ public static class Lyrics
 
     public static List<string> PlainLines(string text) =>
         text.Split('\n').Select(l => T2S.Convert(l.Trim()))
-            .Where(l => l.Length > 0).ToList();
+            .Where(l => l.Length > 0 && !IsCreditLine(l)).ToList();
 
     // 歌手/歌名规范化: 拼音/英文名/艺名 -> 中文名 (与 MatchMeta 同源)
     public static (string title, string artist) Canonicalize(
@@ -146,9 +172,132 @@ public static class Lyrics
     public static (string, string, string, string) MatchMeta(
         string title, string artist, double duration, Action<string> log)
     {
+        title = CleanTitle(title);
         var it = MatchMetaItunes(title, artist, duration, log);
-        if (it != null) return it.Value;
-        return MatchMetaNetEase(title, artist, duration, log);
+        if (it != null && !string.IsNullOrEmpty(it.Value.Item4)) return it.Value;
+        // LRCLIB 有下架歌手的原版条目 (歌手/专辑), iTunes 专辑封面补图,
+        // 网易云最后兜底; 歌手/专辑/封面三样尽量凑齐, 不许空着交差
+        var lr = MatchMetaLrclib(title, artist, duration, log);
+        var gd = (lr == null || string.IsNullOrWhiteSpace(lr.Value.Item3))
+            ? MatchMetaGd(title, artist, duration, log) : null;
+        var ne = MatchMetaNetEase(title, artist, duration, log);
+        string bt = title, ba = artist, bal = "", pic = null;
+        foreach (var cand in new[] { it, lr, gd, ne })
+        {
+            if (cand == null) continue;
+            var c = cand.Value;
+            if (ba == "未知歌手" || string.IsNullOrWhiteSpace(ba))
+                if (!string.IsNullOrWhiteSpace(c.Item2) && c.Item2 != "未知歌手") ba = c.Item2;
+            if (string.IsNullOrWhiteSpace(bal)) bal = c.Item3 ?? "";
+            if (string.IsNullOrEmpty(pic)) pic = c.Item4;
+            if (!string.IsNullOrWhiteSpace(c.Item1)) bt = CleanTitle(c.Item1);
+        }
+        if (string.IsNullOrEmpty(pic))
+            pic = MatchItunesAlbumCover(bt, ba, bal, log);
+        return (bt, ba, bal, pic);
+    }
+
+    // LRCLIB 元数据: 歌手/专辑 (无封面)。同名多版本按歌手罚分+时长差选。
+    static (string, string, string, string)? MatchMetaLrclib(
+        string title, string artist, double duration, Action<string> log)
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "meta-lr-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            string q = "track_name=" + Uri.EscapeDataString(title) +
+                (artist != "未知歌手" && !string.IsNullOrWhiteSpace(artist)
+                    ? "&artist_name=" + Uri.EscapeDataString(artist) : "");
+            if (!Tools.CurlGet("https://lrclib.net/api/search?" + q, tmp, null, 20))
+                return null;
+            using var doc = JsonDocument.Parse(File.ReadAllText(tmp));
+            string ba = null, bal = ""; double bs = double.MaxValue;
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                string name = item.TryGetProperty("trackName", out var tn) ? tn.GetString() ?? "" : "";
+                string art = item.TryGetProperty("artistName", out var an) ? an.GetString() ?? "" : "";
+                double dur = item.TryGetProperty("duration", out var d) ? d.GetDouble() : 0;
+                double diff = Math.Abs(dur - duration);
+                if (!MetaAccept(name, art, title, artist, diff)) continue;
+                string alb = item.TryGetProperty("albumName", out var al) ? al.GetString() ?? "" : "";
+                // 专辑同名优先, 精选/现场版专辑靠后
+                double score = diff + ArtistPenalty(art, artist) +
+                    (NormName(alb) == NormName(title) ? 0 : 2) +
+                    (alb.Contains("Selection") || alb.Contains("现场") ||
+                     alb.Contains("Live") ? 3 : 0);
+                if (score < bs) { bs = score; ba = art; bal = alb; }
+            }
+            if (ba != null)
+            {
+                log($"已匹配 (LRCLIB): {T2S.Convert(ba)}《{title}》专辑《{T2S.Convert(bal)}》");
+                return (title, T2S.Convert(ba), T2S.Convert(bal), null);
+            }
+        }
+        catch { }
+        finally { try { File.Delete(tmp); } catch { } }
+        return null;
+    }
+
+    // iTunes 专辑封面: 歌名本身搜不到单曲时 (如李志《这个世界会好吗》
+    // 专辑在架但同名曲不在搜索结果), 按歌手+专辑名/歌名找专辑图
+    static string MatchItunesAlbumCover(string title, string artist, string album,
+        Action<string> log)
+    {
+        string tmp = Path.Combine(Path.GetTempPath(), "meta-alb-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            foreach (string term in new[] { artist + " " + album, artist + " " + title })
+            {
+                if (string.IsNullOrWhiteSpace(term) || term.Contains("未知歌手")) continue;
+                string q = Uri.EscapeDataString(term.Trim());
+                if (!Tools.CurlGet(
+                    $"https://itunes.apple.com/search?term={q}&entity=song&limit=25&country=TW",
+                    tmp, null, 15)) continue;
+                using var doc = JsonDocument.Parse(File.ReadAllText(tmp));
+                if (!doc.RootElement.TryGetProperty("results", out var results)) continue;
+                foreach (var alb in results.EnumerateArray())
+                {
+                    string art = alb.TryGetProperty("artistName", out var an) ? an.GetString() ?? "" : "";
+                    string col = alb.TryGetProperty("collectionName", out var cn) ? cn.GetString() ?? "" : "";
+                    string ca = NormName(art), a = NormName(artist);
+                    if (a.Length == 0 || !(ca.Contains(a) || a.Contains(ca))) continue;
+                    string cc = NormName(col);
+                    bool colOk = cc.Contains(NormName(title)) || NormName(title).Contains(cc) ||
+                        (!string.IsNullOrWhiteSpace(album) &&
+                         (cc.Contains(NormName(album)) || NormName(album).Contains(cc)));
+                    if (!colOk) continue;
+                    string pic = alb.TryGetProperty("artworkUrl100", out var aw) ? aw.GetString() : null;
+                    if (pic != null)
+                    {
+                        log($"已匹配专辑封面 (iTunes): {T2S.Convert(art)}《{T2S.Convert(col)}》");
+                        return pic.Replace("100x100bb", "1200x1200bb");
+                    }
+                }
+            }
+        }
+        catch { }
+        finally { try { File.Delete(tmp); } catch { } }
+        return null;
+    }
+
+    /// <summary>兜底封面: 深色底+歌名歌手大字, 封面永远不许空/纯色无字。</summary>
+    public static void MakeFallbackCover(string cover, string title, string artist,
+        Action<string> log)
+    {
+        string Esc(string t) => (t ?? "").Replace("\\", "").Replace("'", "")
+            .Replace(":", " ").Replace("%", "");
+        string font = File.Exists(Tools.FontBold) ? Tools.FontBold : "";
+        string draw = font.Length > 0
+            ? $",drawtext=fontfile='{font.Replace("\\", "/").Replace(":", "\\:")}':" +
+              $"text='{Esc(title)}':fontsize=110:fontcolor=white:" +
+              "x=(w-text_w)/2:y=(h-text_h)/2-90," +
+              $"drawtext=fontfile='{font.Replace("\\", "/").Replace(":", "\\:")}':" +
+              $"text='{Esc(artist)}':fontsize=64:fontcolor=0xcccccc:" +
+              "x=(w-text_w)/2:y=(h-text_h)/2+60"
+            : "";
+        Tools.Run(Tools.Ffmpeg,
+            $"-y -v error -f lavfi -i color=c=0x23232e:s=1200x1200 " +
+            $"-vf \"format=yuv420p{draw}\" -frames:v 1 {Tools.Quote(cover)}");
+        log("警告: 没匹配到封面, 已生成带歌名歌手的兜底封面");
     }
 
     static (string, string, string, string)? MatchMetaItunes(
@@ -157,7 +306,7 @@ public static class Lyrics
         string tmp = Path.Combine(Path.GetTempPath(), "meta-it-" + Guid.NewGuid().ToString("N") + ".json");
         try
         {
-            string q = Uri.EscapeDataString(title + " " + artist);
+            string q = Uri.EscapeDataString(title + (artist == "未知歌手" ? "" : " " + artist));
             if (!Tools.CurlGet(
                 $"https://itunes.apple.com/search?term={q}&entity=song&limit=10&country=TW",
                 tmp, null, 15))
@@ -205,7 +354,7 @@ public static class Lyrics
         string tmp = Path.Combine(Path.GetTempPath(), "meta-" + Guid.NewGuid().ToString("N") + ".json");
         try
         {
-            string q = Uri.EscapeDataString(title + " " + artist);
+            string q = Uri.EscapeDataString(title + (artist == "未知歌手" ? "" : " " + artist));
             if (!Tools.CurlGet($"https://music.163.com/api/search/get?s={q}&type=1&offset=0&limit=10", tmp, null, 15))
                 return (title, artist, "", null);
             using var doc = JsonDocument.Parse(File.ReadAllText(tmp));
@@ -251,7 +400,7 @@ public static class Lyrics
         try
         {
             log("联网搜索歌词 (网易云)…");
-            string q = Uri.EscapeDataString(title + " " + artist);
+            string q = Uri.EscapeDataString(title + (artist == "未知歌手" ? "" : " " + artist));
             if (!Tools.CurlGet($"https://music.163.com/api/search/get?s={q}&type=1&offset=0&limit=20", tmp, log, 20))
                 return results;
             using var doc = JsonDocument.Parse(File.ReadAllText(tmp));
@@ -304,7 +453,7 @@ public static class Lyrics
         try
         {
             log("联网搜索歌词 (酷狗)…");
-            string q = Uri.EscapeDataString(title + " " + artist);
+            string q = Uri.EscapeDataString(title + (artist == "未知歌手" ? "" : " " + artist));
             if (!Tools.CurlGet($"http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword={q}&page=1&pagesize=20", tmp, log, 20))
                 return results;
             using var doc = JsonDocument.Parse(File.ReadAllText(tmp));
@@ -381,59 +530,175 @@ public static class Lyrics
     }
 
     // ---------- LRCLIB 联网搜歌词 ----------
-    public static LyricData SearchLrclib(string title, string artist, double duration,
-        Action<string> log)
+    // 多候选逐份核对 (同名多版本/现场版), 不只取时长最接近的一份
+    public static List<LyricData> SearchLrclibCandidates(string title, string artist,
+        double duration, Action<string> log)
     {
+        var results = new List<LyricData>();
         string q = "track_name=" + Uri.EscapeDataString(title) +
-                   "&artist_name=" + Uri.EscapeDataString(artist);
+            (artist != "未知歌手" && !string.IsNullOrWhiteSpace(artist)
+                ? "&artist_name=" + Uri.EscapeDataString(artist) : "");
         string tmp = Path.Combine(Path.GetTempPath(), "lrclib-" + Guid.NewGuid().ToString("N") + ".json");
         try
         {
             log("联网搜索歌词 (LRCLIB)…");
             if (!Tools.CurlGet("https://lrclib.net/api/search?" + q, tmp, log, 30))
-                return null;
+                return results;
             using var doc = JsonDocument.Parse(File.ReadAllText(tmp));
-            JsonElement best = default;
-            double bestScore = double.MaxValue;
-            bool found = false;
+            var ranked = new List<(double score, JsonElement item)>();
             foreach (var item in doc.RootElement.EnumerateArray())
             {
                 if (item.TryGetProperty("instrumental", out var ins) && ins.GetBoolean()) continue;
-                string synced = item.TryGetProperty("syncedLyrics", out var s) ? s.GetString() : null;
-                string plain = item.TryGetProperty("plainLyrics", out var p) ? p.GetString() : null;
+                string synced = item.TryGetProperty("syncedLyrics", out var sy) ? sy.GetString() : null;
+                string plain = item.TryGetProperty("plainLyrics", out var pl) ? pl.GetString() : null;
                 if (string.IsNullOrWhiteSpace(synced) && string.IsNullOrWhiteSpace(plain)) continue;
+                string art = item.TryGetProperty("artistName", out var an) ? an.GetString() ?? "" : "";
                 double dur = item.TryGetProperty("duration", out var d) ? d.GetDouble() : 0;
-                double score = Math.Abs(dur - duration) + (string.IsNullOrWhiteSpace(synced) ? 1000 : 0);
-                if (score < bestScore) { bestScore = score; best = item.Clone(); found = true; }
+                double score = Math.Abs(dur - duration) + ArtistPenalty(art, artist) +
+                    (string.IsNullOrWhiteSpace(synced) ? 100 : 0);
+                ranked.Add((score, item.Clone()));
             }
-            if (!found) { log("LRCLIB 没搜到歌词"); return null; }
-            string syncedLyrics = best.TryGetProperty("syncedLyrics", out var sl) ? sl.GetString() : null;
-            string plainLyrics = best.TryGetProperty("plainLyrics", out var pl) ? pl.GetString() : null;
-            string hitTitle = best.TryGetProperty("trackName", out var tn) ? tn.GetString() : title;
-            string hitArtist = best.TryGetProperty("artistName", out var an) ? an.GetString() : artist;
-            if (!string.IsNullOrWhiteSpace(syncedLyrics) &&
-                TryParseLrc(syncedLyrics, out var lines, out var times))
+            var seen = new HashSet<string>();
+            foreach (var (_, item) in ranked.OrderBy(r => r.score))
             {
-                log($"LRCLIB 命中同步歌词: {hitArtist}《{hitTitle}》{lines.Count} 行");
-                return new LyricData { Lines = lines, Times = times, Source = "LRCLIB 同步歌词" };
+                if (results.Count >= 5) break;
+                string art = item.TryGetProperty("artistName", out var an) ? an.GetString() ?? "" : "";
+                string alb = item.TryGetProperty("albumName", out var al) ? al.GetString() ?? "" : "";
+                if (!seen.Add(art + "|" + alb)) continue;
+                string synced = item.TryGetProperty("syncedLyrics", out var sy) ? sy.GetString() : null;
+                string plain = item.TryGetProperty("plainLyrics", out var pl) ? pl.GetString() : null;
+                string src = $"LRCLIB 同步歌词 ({art}《{title}》专辑《{alb}》)";
+                if (!string.IsNullOrWhiteSpace(synced) &&
+                    TryParseLrc(synced, out var lines, out var times) && lines.Count > 3)
+                    results.Add(new LyricData { Lines = lines, Times = times, Source = src });
+                else if (!string.IsNullOrWhiteSpace(plain) &&
+                         TryParseLrc(plain, out var pl2, out var pt2) && pl2.Count > 3)
+                    results.Add(new LyricData { Lines = pl2, Times = pt2, Source = src });
+                else if (!string.IsNullOrWhiteSpace(plain))
+                    results.Add(new LyricData { Lines = PlainLines(plain), Source = src });
             }
-            if (!string.IsNullOrWhiteSpace(plainLyrics))
-            {
-                log($"LRCLIB 命中纯文本歌词: {hitArtist}《{hitTitle}》，需要对齐");
-                return new LyricData
-                {
-                    Lines = PlainLines(plainLyrics),
-                    Source = "LRCLIB 纯文本歌词",
-                };
-            }
-            return null;
+            log($"LRCLIB 候选歌词 {results.Count} 份");
+            return results;
         }
-        catch (Exception ex)
+        catch (Exception ex) { log("LRCLIB 搜索异常: " + ex.Message); return results; }
+        finally { try { File.Delete(tmp); } catch { } }
+    }
+
+
+    // ---------- GD音乐台聚合 API (多源: 国内+joox等海外) ----------
+    // 第三方接口可能限流/失效/地区限制: 短超时逐源试, 失败静默回落
+    // 其他源, 不单点依赖。云端实测多为 503/400, 主人电脑网络可能可用。
+    static readonly string[] GdSources = { "netease", "tencent", "joox", "kuwo" };
+
+    static List<(string id, string name, string art, string album, string picId, string lyricId, string source)>
+        GdSearch(string title, string artist, Action<string> log)
+    {
+        var hits = new List<(string, string, string, string, string, string, string)>();
+        string tmp = Path.Combine(Path.GetTempPath(), "gd-" + Guid.NewGuid().ToString("N") + ".json");
+        try
         {
-            log("LRCLIB 搜索异常: " + ex.Message);
-            return null;
+            string name = title + (artist == "未知歌手" ? "" : " " + artist);
+            foreach (string src in GdSources)
+            {
+                string url = "https://music-api.gdstudio.xyz/api.php?types=search&source=" +
+                    src + "&name=" + Uri.EscapeDataString(name) + "&count=10&pages=1";
+                if (!Tools.CurlGet(url, tmp, null, 8)) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(tmp));
+                    if (doc.RootElement.ValueKind != JsonValueKind.Array) continue;
+                    foreach (var song in doc.RootElement.EnumerateArray())
+                    {
+                        string nm = song.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                        string art = "";
+                        if (song.TryGetProperty("artist", out var ars))
+                            art = ars.ValueKind == JsonValueKind.Array && ars.GetArrayLength() > 0
+                                ? ars[0].GetString() ?? "" : ars.GetString() ?? "";
+                        string alb = song.TryGetProperty("album", out var al) ? al.GetString() ?? "" : "";
+                        string id = song.TryGetProperty("id", out var i2) ? i2.ToString() : "";
+                        string picId = song.TryGetProperty("pic_id", out var pi) ? pi.ToString() : "";
+                        string lyricId = song.TryGetProperty("lyric_id", out var li) ? li.ToString() : id;
+                        if (nm.Length > 0)
+                            hits.Add((id, nm, art, alb, picId, lyricId, src));
+                    }
+                }
+                catch { }
+            }
+            if (hits.Count > 0) log($"GD音乐台搜索命中 {hits.Count} 条");
         }
         finally { try { File.Delete(tmp); } catch { } }
+        return hits;
+    }
+
+    public static List<LyricData> SearchGdCandidates(string title, string artist,
+        double duration, Action<string> log)
+    {
+        var results = new List<LyricData>();
+        string tmp = Path.Combine(Path.GetTempPath(), "gdly-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            log("联网搜索歌词 (GD音乐台多源)…");
+            var hits = GdSearch(title, artist, log)
+                .Where(h => NormName(h.name).Contains(NormName(title)) ||
+                            NormName(title).Contains(NormName(h.name)))
+                .OrderBy(h => ArtistPenalty(h.art, artist) +
+                              (IsCoverVersion(h.name) ? 100 : 0))
+                .Take(4);
+            foreach (var h in hits)
+            {
+                string url = "https://music-api.gdstudio.xyz/api.php?types=lyric&source=" +
+                    h.source + "&id=" + Uri.EscapeDataString(h.lyricId);
+                if (!Tools.CurlGet(url, tmp, null, 8)) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(tmp));
+                    string lrc = doc.RootElement.TryGetProperty("lyric", out var ly)
+                        ? ly.GetString() : null;
+                    if (string.IsNullOrWhiteSpace(lrc)) continue;
+                    string src = $"GD音乐台/{h.source} 同步歌词 ({h.art}《{h.name}》)";
+                    if (TryParseLrc(lrc, out var lines, out var times) && lines.Count > 3)
+                        results.Add(new LyricData { Lines = lines, Times = times, Source = src });
+                    else
+                        results.Add(new LyricData { Lines = PlainLines(lrc), Source = src });
+                }
+                catch { }
+            }
+            log($"GD音乐台候选歌词 {results.Count} 份");
+        }
+        catch (Exception ex) { log("GD音乐台搜索异常: " + ex.Message); }
+        finally { try { File.Delete(tmp); } catch { } }
+        return results;
+    }
+
+    // GD 元数据: 歌手/专辑/封面 (pic 接口返回 url)
+    static (string, string, string, string)? MatchMetaGd(
+        string title, string artist, double duration, Action<string> log)
+    {
+        var hits = GdSearch(title, artist, log)
+            .Where(h => !IsCoverVersion(h.name) &&
+                        (NormName(h.name).Contains(NormName(title)) ||
+                         NormName(title).Contains(NormName(h.name))))
+            .OrderBy(h => ArtistPenalty(h.art, artist)).ToList();
+        if (hits.Count == 0) return null;
+        var h = hits[0];
+        if (artist != "未知歌手" && ArtistPenalty(h.art, artist) >= 500) return null;
+        string pic = null;
+        string tmp = Path.Combine(Path.GetTempPath(), "gdpic-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            string url = "https://music-api.gdstudio.xyz/api.php?types=pic&source=" +
+                h.source + "&id=" + Uri.EscapeDataString(h.picId) + "&size=1200";
+            if (Tools.CurlGet(url, tmp, null, 8))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(tmp));
+                if (doc.RootElement.TryGetProperty("url", out var u))
+                    pic = u.GetString();
+            }
+        }
+        catch { }
+        finally { try { File.Delete(tmp); } catch { } }
+        log($"已匹配 (GD音乐台/{h.source}): {T2S.Convert(h.art)}《{title}》专辑《{T2S.Convert(h.album)}》");
+        return (title, T2S.Convert(h.art), T2S.Convert(h.album), pic);
     }
 
     // ---------- Whisper 对齐 ----------

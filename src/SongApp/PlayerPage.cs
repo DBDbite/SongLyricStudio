@@ -942,7 +942,7 @@ public class PlayerPage : UserControl
         if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(artist))
         {
             // 文件名 "歌手 - 歌名-同步歌词" 拆开
-            string stem = Path.GetFileNameWithoutExtension(file).Replace("-同步歌词", "");
+            string stem = Lyrics.CleanTitle(Path.GetFileNameWithoutExtension(file));
             var parts = stem.Split(" - ", 2);
             if (parts.Length == 2)
             {
@@ -953,8 +953,9 @@ public class PlayerPage : UserControl
         }
         if (string.IsNullOrWhiteSpace(artist)) artist = "未知歌手";
         // 名字规范化 (拼音/英文 -> 中文) + 封面/专辑自动匹配
-        var (ct, ca, calbum, picUrl) = Lyrics.MatchMeta(title, artist, info.Duration, status);
-        title = ct; artist = ca;
+        var (ct, ca, calbum, picUrl) = Lyrics.MatchMeta(
+            Lyrics.CleanTitle(title), artist, info.Duration, status);
+        title = Lyrics.CleanTitle(ct); artist = ca;
         if (string.IsNullOrWhiteSpace(album)) album = calbum;
         string cover = Path.Combine(CacheDir, key + "-cover.jpg");
         // 同目录/输出文件夹现成的 cover.jpg 优先
@@ -972,9 +973,8 @@ public class PlayerPage : UserControl
                 $"-y -v error -i {Tools.Quote(file)} -map 0:v:0 -frames:v 1 {Tools.Quote(cover)}");
         if (!File.Exists(cover) && !string.IsNullOrEmpty(picUrl))
             Tools.CurlGet(picUrl, cover, null, 20);
-        if (!File.Exists(cover) || new FileInfo(cover).Length == 0)
-            Tools.Run(Tools.Ffmpeg,
-                $"-y -v error -f lavfi -i color=c=0x1e1e24:s=1200x1200 -frames:v 1 {Tools.Quote(cover)}");
+        if (!File.Exists(cover) || new FileInfo(cover).Length <= 5000)
+            Lyrics.MakeFallbackCover(cover, title, artist, status);
         // 同目录 lrc 头 [ar:][al:] 补歌手专辑 (李志这类全网下架的靠这个)
         try
         {

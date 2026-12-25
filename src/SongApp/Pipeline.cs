@@ -32,16 +32,35 @@ public static class Pipeline
         string title = T2S.Convert(opt.Title ?? info.Title);
         string album = T2S.Convert(opt.Album ?? info.Album);
         if (string.IsNullOrWhiteSpace(title))
-            title = Path.GetFileNameWithoutExtension(opt.Input);
+        {
+            // 文件名「歌手 - 歌名（1）」拆开并清洗重名后缀
+            string stem = Lyrics.CleanTitle(
+                Path.GetFileNameWithoutExtension(opt.Input));
+            var parts = stem.Split(" - ", 2);
+            if (parts.Length == 2)
+            {
+                if (string.IsNullOrWhiteSpace(artist)) artist = parts[0].Trim();
+                title = parts[1].Trim();
+            }
+            else title = stem;
+        }
+        title = Lyrics.CleanTitle(title);
         if (string.IsNullOrWhiteSpace(artist)) artist = "未知歌手";
         string picUrl;
         bool artistUnknown = artist == "未知歌手";
         (title, artist, var matchedAlbum, picUrl) =
             Lyrics.MatchMeta(title, artist, info.Duration, log);
-        // 原文件没歌手信息时, 时长匹配到的可能是翻唱版, 不拿它冒充歌手;
-        // 专辑/封面照用, 歌手保持未知, 歌词靠内容核对选版
-        if (artistUnknown) artist = "未知歌手";
+        title = Lyrics.CleanTitle(title);
+        // 原文件没歌手时接受多源匹配到的歌手 (已跳过翻唱版/按歌手罚分选版),
+        // 歌手不许空着/未知交差; 匹配不到才保持未知并警告
+        if (artistUnknown && artist != "未知歌手")
+            log($"原文件无歌手信息, 已匹配歌手: {artist}");
         if (string.IsNullOrWhiteSpace(album)) album = matchedAlbum;
+        if (string.IsNullOrWhiteSpace(album))
+        {
+            album = title;
+            log("警告: 没匹配到专辑, 以歌名作专辑名");
+        }
         log($"{artist}《{title}》专辑《{album}》时长 {info.Duration:F1}s 格式 {info.AudioCodec}");
 
         // 封面
@@ -53,16 +72,14 @@ public static class Pipeline
             if (rc != 0) throw new Exception("提取封面失败: " + err);
         }
         else if (!string.IsNullOrEmpty(picUrl) &&
-                 Tools.CurlGet(picUrl, cover, log, 20))
+                 Tools.CurlGet(picUrl, cover, log, 20) &&
+                 File.Exists(cover) && new FileInfo(cover).Length > 5000)
         {
             log("已自动匹配封面图");
         }
         else
         {
-            // 纯色占位封面
-            Tools.Run(Tools.Ffmpeg,
-                $"-y -v error -f lavfi -i color=c=0x1e1e24:s=1200x1200 -frames:v 1 {Tools.Quote(cover)}");
-            log("警告: 源文件无内嵌封面, 用了纯色占位图");
+            Lyrics.MakeFallbackCover(cover, title, artist, log);
         }
 
         string baseName = $"{artist} - {title}";
@@ -196,19 +213,29 @@ public static class Pipeline
             // 核对 = 转写匹配率 + 同步时间与人声起句的偏移;
             // 匹配率 >=55% 才算这首歌, 偏移超 0.8s 整体平移校正。
             List<(char, double, double)> verifyChars = null;
+            bool verifyFailed = false;
             LyricData best = null; double bestAvg = 0; LyricData unverified = null;
+            // 文本候选: 时间轴是别的版本也保留文本, 用转写时间重新对齐,
+            // 文本校对转写错字 (曾整份弃用后只剩转写错字+幻觉行)
+            LyricData bestText = null; double bestTextAvg = 0;
+            List<double> bestTextTimes = null; List<double[]> bestTextChars = null;
             var candidates = new List<LyricData>();
             candidates.AddRange(Lyrics.SearchNetEaseCandidates(title, artist, info.Duration, log));
             candidates.AddRange(Lyrics.SearchKugouCandidates(title, artist, info.Duration, log));
-            var lrclib = Lyrics.SearchLrclib(title, artist, info.Duration, log);
-            if (lrclib != null) candidates.Add(lrclib);
+            candidates.AddRange(Lyrics.SearchLrclibCandidates(title, artist, info.Duration, log));
+            candidates.AddRange(Lyrics.SearchGdCandidates(title, artist, info.Duration, log));
             foreach (var cand in candidates)
             {
                 if (cand == null || cand.Lines.Count == 0) continue;
                 try
                 {
-                    verifyChars ??= Lyrics.WhisperChars(opt.Input, log,
-                        p => progress("核对歌词", 0.15 + p * 0.05), "small");
+                    if (verifyFailed) throw new Exception("转写不可用, 跳过核对");
+                    try
+                    {
+                        verifyChars ??= Lyrics.WhisperChars(opt.Input, log,
+                            p => progress("核对歌词", 0.15 + p * 0.05), "small");
+                    }
+                    catch { verifyFailed = true; throw; }
                     var (aligned, ratios, _) = Lyrics.AlignLines(cand.Lines, verifyChars);
                     double avg = ratios.Count > 0 ? ratios.Average() : 0;
                     double offset = 0;
@@ -225,19 +252,30 @@ public static class Pipeline
                         }
                     }
                     log($"歌词核对: {cand.Source} 匹配率 {avg:P0}, 时间偏移 {offset:+0.00;-0.00}s");
-                    if (avg < 0.55)
+                    if (avg < 0.4)
                     {
                         log("匹配率太低, 不是这首歌的歌词, 弃用");
+                        continue;
+                    }
+                    if (avg > bestTextAvg)
+                    {
+                        bestTextAvg = avg; bestText = cand;
+                        bestTextTimes = aligned;
+                        bestTextChars = Lyrics.AlignLines(cand.Lines, verifyChars).Item3;
+                    }
+                    if (avg < 0.55)
+                    {
+                        log("匹配率偏低, 只作文本校对候选");
                         continue;
                     }
                     // 同步时间与本录音人声差几秒以上 = 翻唱/其他版本的时间轴,
                     // 平移也救不回逐行节奏, 整份弃用 (曾串版做出垃圾)
                     if (Math.Abs(offset) > 2.5)
                     {
-                        log("时间偏移过大, 不是本录音版歌词, 弃用");
+                        log("时间偏移过大, 时间轴不用, 文本留作校对+转写对齐");
                         continue;
                     }
-                    if (Math.Abs(offset) > 0.8 && cand.Times.Count == cand.Lines.Count)
+                    if (Math.Abs(offset) > 0.3 && cand.Times.Count == cand.Lines.Count)
                     {
                         for (int i = 0; i < cand.Times.Count; i++)
                             cand.Times[i] = Math.Max(0, cand.Times[i] - offset);
@@ -255,6 +293,19 @@ public static class Pipeline
                 }
             }
             lyric = best;
+            if (lyric == null && bestText != null && bestTextAvg >= 0.4)
+            {
+                // 联网文本是对的、只是时间轴是别的版本: 文本校对 + 转写对齐时间
+                log($"采用联网歌词文本校对转写: {bestText.Source} 匹配率 {bestTextAvg:P0}, 时间由转写对齐");
+                lyric = new LyricData
+                {
+                    Lines = bestText.Lines, Times = bestTextTimes,
+                    CharTimes = bestTextChars,
+                    Source = bestText.Source + " (文本校对+转写对齐)",
+                };
+                if (bestTextAvg < 0.55)
+                    lyric.Warnings.Add("歌词文本匹配率偏低, 个别行可能有误");
+            }
             if (lyric == null && verifyChars != null && verifyChars.Count > 20)
             {
                 // 联网候选全是翻唱/其他版本时, 用模型转写本录音的歌词兜底,

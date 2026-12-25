@@ -475,10 +475,13 @@ def main():
     src, out = Path(args.src), Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     artist, title = t2s(args.artist), t2s(args.title)
+    # 歌名清洗重名后缀「（1）/(1)」, 不许带进文件名/元数据
+    import re as _re
+    title = _re.sub(r"[\s_\-]*(?:[（(\[【]\s*\d+\s*[）)\]】]|副本|copy)$", "", title).strip()
     info = probe(src)
     tags = info["format"].get("tags", {})
     duration = float(info["format"]["duration"])
-    album = t2s(args.album or tags.get("album", ""))
+    album = t2s(args.album or tags.get("album", "")) or title
     print(f"{artist}《{title}》专辑《{album}》时长 {duration:.1f}s")
 
     cover = out / "cover.jpg"
