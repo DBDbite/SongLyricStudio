@@ -657,7 +657,8 @@ public static class Lyrics
                     else if (prev != null) ct[j] = prev.Value.Item2 + 0.35 * (j - prev.Value.Item1);
                     else if (nxt != null) ct[j] = nxt.Value.Item2 - 0.35 * (nxt.Value.Item1 - j);
                 }
-                if (Math.Abs(ct[0] - times[i]) > 1.0)
+                // 首字不早于行首: 字级时间整体后移对齐，字级数据不跑在曲前面
+                if (ct[0] < times[i] - 0.05 || ct[0] - times[i] > 1.0)
                 {
                     double shift = times[i] - ct[0];
                     for (int j = 0; j < ct.Length; j++) ct[j] += shift;

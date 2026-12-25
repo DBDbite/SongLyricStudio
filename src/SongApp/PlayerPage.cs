@@ -20,7 +20,7 @@ namespace SongApp;
 /// 电脑端按窗口比例自适应排版, 不复用手机竖屏 MP4 的 1080x1920 画布:
 /// 宽/中等窗口 = 左封面/歌名 + 右歌词; 窄窗口 = 封面歌名横排在上 + 歌词在下。
 /// 播放列表不常驻占位, 做成按钮, 点了从右侧弹出层。封面模糊背景铺满
-/// 整个播放区, 歌词字号/行距随窗口高度缩放, 整行高亮、0.55s 平滑滚动,
+/// 整个播放区, 歌词字号/行距随窗口高度缩放, 整行高亮、0.45s 过渡起句时启动、零提前、只变亮度,
 /// 点歌词行跳到那句。MP4 导出仍是竖屏版式 (Renderer), 与播放页无关。
 /// 对齐结果缓存到软件目录单独的「歌词缓存」文件夹 (与输出 MP3/MP4 分开),
 /// 同一首歌秒开。同步完成前不播放, 就绪后自动开始。
@@ -558,30 +558,41 @@ public class PlayerPage : UserControl
         return bmp;
     }
 
-    // ---------- 歌词排版 (整行高亮, 0.55s 平滑滚动, 与 MP4 同节奏) ----------
-    const double Trans = 0.55;
+    // ---------- 歌词排版 (整行高亮, 0.45s 过渡起句时启动、零提前, 与 MP4 同节奏) ----------
+    const double Trans = 0.45, Lead = 0.0;
     static double LyricSpacing(double canvasH) => Math.Clamp(canvasH / 10.5, 48, 84);
-    static double Ease(double p) => p * p * (3 - 2 * p);
+        // 梯形速度曲线: 峰值速度1.22/T（smoothstep为1.5/T），换行帧间变化更小
+    static double Ease(double p)
+    {
+        const double a = 0.18, vmax = 1.0 / (1.0 - a);
+        if (p < a) return vmax * p * p / (2 * a);
+        if (p > 1 - a) return 1.0 - vmax * (1 - p) * (1 - p) / (2 * a);
+        return vmax * (p - a / 2);
+    }
 
     (double offset, Dictionary<int, double> hl, string marker, double markerAlpha) LyricStateAt(double t)
     {
         int n = _lyric.Lines.Count;
         int i = _lyric.Times.BinarySearch(t);
         i = i >= 0 ? i : ~i - 1;
+        // 行切换过渡起句时才启动、共0.45s，零提前；
+        // 前奏/间奏标记从起句开始0.30s淡出
+        double MarkerAlpha(int idx) =>
+            Math.Clamp(1.0 - (t - _lyric.Times[idx]) / 0.30, 0, 1);
+        (double, Dictionary<int, double>, string, double) Transition(int idx)
+        {
+            double p = Ease((t - (_lyric.Times[idx] - Lead)) / Trans);
+            if (idx == 0) return (0, new() { [0] = p }, "前奏", MarkerAlpha(0));
+            double offset = (idx - 1) + p;
+            if (_lyric.Times[idx] - _singEnds[idx - 1] > 4.0)
+                return (offset, new() { [idx] = p }, "间奏", MarkerAlpha(idx));
+            return (offset, new() { [idx - 1] = 1 - p, [idx] = p }, null, 0);
+        }
+        if (i >= 0 && t < _lyric.Times[i] - Lead + Trans) return Transition(i);
+        if (i + 1 < n && t >= _lyric.Times[i + 1] - Lead) return Transition(i + 1);
         if (i < 0) return (0, new(), "前奏", 1.0);
         double next = i + 1 < n ? _lyric.Times[i + 1] : _duration;
         bool longGap = next - _singEnds[i] > 4.0;
-        if (t < _lyric.Times[i] + Trans)
-        {
-            double p = Ease((t - _lyric.Times[i]) / Trans);
-            double prevOff = i > 0 ? i - 1 : 0;
-            var hl = new Dictionary<int, double> { [i] = p };
-            string marker = null; double ma = 0;
-            if (i == 0) { marker = "前奏"; ma = 1 - p; }
-            else if (_lyric.Times[i] - _singEnds[i - 1] > 4.0) { marker = "间奏"; ma = 1 - p; }
-            else hl[i - 1] = 1 - p;
-            return (prevOff + (i - prevOff) * p, hl, marker, ma);
-        }
         if (t <= _singEnds[i] || !longGap)
             return (i, new() { [i] = 1.0 }, null, 0);
         string mk = i + 1 < n ? "间奏" : "尾奏";
@@ -650,10 +661,10 @@ public class PlayerPage : UserControl
             double dimOpacity = Math.Clamp(0.62 - 0.11 * dist, 0.14, 0.62);
             double edge = Math.Clamp((ch / 2 + spacing * 0.4 - Math.Abs(y - ch / 2)) / spacing, 0, 1);
             tb.Opacity = (dimOpacity + (1 - dimOpacity) * wgt) * edge;
-            var weight = wgt > 0.5 ? FontWeights.Bold : FontWeights.Normal;
-            if (tb.FontWeight != weight) tb.FontWeight = weight;
+            // 当前行与上下行同字号同字重、只变亮度，字形不变才不闪
+            if (tb.FontWeight != FontWeights.Bold) tb.FontWeight = FontWeights.Bold;
             double fit = Math.Min(1.0, maxW / Math.Max(1, _poolW[slot]));
-            double scale = (0.78 + 0.22 * wgt) * fit;
+            double scale = fit;
             ((ScaleTransform)tb.RenderTransform).ScaleX = scale;
             ((ScaleTransform)tb.RenderTransform).ScaleY = scale;
             Canvas.SetLeft(tb, (cw - _poolW[slot]) / 2);

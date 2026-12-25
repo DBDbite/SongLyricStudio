@@ -10,9 +10,11 @@
 渲染加速: 文字预渲染成精灵, numpy 合成帧后管道直送 ffmpeg, 不逐帧存图;
 只有唱歌/过渡期间逐帧渲染。静态段(前奏/间奏/尾奏/句间空隙, 画面不变)
 只把变化的那一帧喂给编码器编码一次, 用 setpts 把它的时间戳撑满整个静态
-时长(VFR); 唱歌扫光+过渡段仍是 60fps。进度条 0.5% 步进, 静态段内
+时长(VFR); 过渡段仍是 60fps。进度条 0.5% 步进, 静态段内
 进度条每步进一格才多编码一帧, 观感与逐帧编码一致。
-当前行逐字卡拉OK扫光: 亮度从左到右平滑扫过每个字(字内渐变, 边缘柔和)。
+当前行整行高亮(与 Win/Linux 软件版统一): 起句时 0.45s 过渡、零提前,
+当前行与上下行同字号同字重、只变亮度, 不闪。字级时间仍计算并输出 JSON
+(对齐数据), 但渲染不用。
 """
 import argparse, bisect, difflib, json, math, re, subprocess, sys, time, zipfile
 from pathlib import Path
@@ -23,8 +25,9 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 W, H, FPS = 1080, 1920, 60
 CENTER_Y, SPACING = 1130, 98            # 当前行中心约画面 59% 高度
 COVER_SIZE, COVER_Y = 380, 84
-TRANS = 0.55                            # 行切换过渡秒数
-CUR_SIZE, DIM_SIZE = 52, 42             # 当前行/上下行字号
+TRANS = 0.45                            # 行切换过渡秒数（起句时才启动，零提前，模型对齐到哪歌词从哪开始）
+LEAD = 0.0                              # 过渡提前量: 0，歌词不跑在曲前面
+CUR_SIZE, DIM_SIZE = 48, 48             # 当前行/上下行同字号同字重，只变亮度
 # Noto Serif CJK SC (TTC 内 index=2), 衬线歌词感
 FONT_BOLD = ("/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc", 2)
 FONT_REG = ("/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc", 2)
@@ -179,8 +182,8 @@ def fill_char_times(lines, times, char_times, duration):
                     ct[j] = prev[1] + 0.35 * (j - prev[0])
                 elif nxtk:
                     ct[j] = nxtk[1] - 0.35 * (nxtk[0] - j)
-            # 首字对齐行时间附近
-            if abs(ct[0] - times[i]) > 1.0:
+            # 首字不早于行首: 字级时间整体后移对齐，字级数据不跑在曲前面
+            if ct[0] < times[i] - 0.05 or ct[0] - times[i] > 1.0:
                 shift = times[i] - ct[0]
                 ct = [v + shift for v in ct]
             last_dur = 0.4
@@ -272,25 +275,12 @@ class Renderer:
     def __init__(self, base, lines):
         self.base = base
         self.lines = lines
-        self.dim_sprites = [make_sprite(l, fit_size(l, DIM_SIZE), bold=False) for l in lines]
-        self.cur_sprites = []
-        self.char_x = []   # 每行: clean 字在当前行精灵中的 [x_start, x_end] (精灵坐标)
-        for l in lines:
-            size = fit_size(l, CUR_SIZE)
-            self.cur_sprites.append(make_sprite(l, size, bold=True))
-            f = font(FONT_BOLD, size)
-            # 逐字 x 位置: 按原文逐字累加宽度, 只记录 clean 字
-            xs, pos = [], 8.0
-            for ch in l:
-                wch = f.getlength(ch)
-                if clean_chars(ch):
-                    xs.append((pos, pos + wch))
-                pos += wch
-            self.char_x.append(xs)
+        self.dim_sprites = [make_sprite(l, fit_size(l, DIM_SIZE), bold=True) for l in lines]
+        self.cur_sprites = [make_sprite(l, fit_size(l, CUR_SIZE), bold=True) for l in lines]
         self.markers = {m: make_sprite(m, 32, bold=False) for m in ("前奏", "间奏", "尾奏")}
 
     def frame(self, offset, highlight, marker, marker_alpha, sweep, progress):
-        """sweep: (行号, 扫光 x 精灵坐标) 或 None。"""
+        """整行高亮: 当前行按 highlight 权重整行变亮; sweep 恒为 None(保留参数兼容)。"""
         img = self.base.copy()
         lo = max(0, int(math.floor(offset)) - 5)
         hi = min(len(self.lines) - 1, int(math.ceil(offset)) + 5)
@@ -307,13 +297,13 @@ class Renderer:
             if edge <= 0.02:
                 continue
             wgt = highlight.get(i, 0.0)
-            dim_gray = max(38.0, 135.0 - 24.0 * dist) * edge
+            dim_gray = max(30.0, 105.0 - 20.0 * dist) * edge
             if wgt < 0.02:
                 paste_mask(img, self.dim_sprites[i], W / 2, y, dim_gray)
             elif wgt > 0.98:
                 self._paste_current(img, i, y, sweep, edge)
             else:
-                # 过渡: 低亮精灵淡出 + 当前精灵(带扫光)淡入
+                # 过渡: 低亮精灵淡出 + 当前精灵整行淡入
                 paste_mask(img, self.dim_sprites[i], W / 2, y, dim_gray, alpha=1 - wgt)
                 self._paste_current(img, i, y, sweep, edge, alpha=wgt)
         if marker and marker_alpha > 0.02:
@@ -327,68 +317,59 @@ class Renderer:
         return img
 
     def _paste_current(self, img, i, y, sweep, edge, alpha=1.0):
-        sp = self.cur_sprites[i]
-        if sweep is not None and sweep[0] == i:
-            # 逐字扫光: 亮度从左到右平滑扫过, 字内渐变、边缘柔和
-            xs = np.arange(sp.shape[1], dtype=np.float32)
-            soft = 26.0  # 渐变带宽 px
-            p = 1.0 / (1.0 + np.exp(-np.clip((sweep[1] - xs) / (soft / 4.0), -30, 30)))
-            unsung = 105.0  # 当前行未唱字低亮
-            color = (unsung + (255.0 - unsung) * p) * edge
-            paste_mask(img, sp, W / 2, y, color, alpha=alpha)
-        else:
-            paste_mask(img, sp, W / 2, y, 255.0 * edge, alpha=alpha)
+        # 整行高亮: 整行同一亮度, 权重由 highlight 控制(过渡中 alpha=wgt)
+        paste_mask(img, self.cur_sprites[i], W / 2, y, 255.0 * edge, alpha=alpha)
 
 def ease(p):
-    return p * p * (3 - 2 * p)
+    # 梯形速度曲线: 峰值速度1.22/T（smoothstep为1.5/T），换行帧间变化更小
+    a = 0.18
+    vmax = 1.0 / (1.0 - a)
+    if p < a:
+        return vmax * p * p / (2 * a)
+    if p > 1 - a:
+        return 1.0 - vmax * (1 - p) * (1 - p) / (2 * a)
+    return vmax * (p - a / 2)
 
 def state_at(t, lines, times, sing_ends, char_times, duration):
-    """返回 (offset, highlight, marker, marker_alpha, sweep, 静态标志)。"""
+    """返回 (offset, highlight, marker, marker_alpha, sweep, 静态标志); sweep 恒 None(整行高亮)。
+
+    行切换过渡起句时才启动、共0.45s，零提前：模型对齐到哪，
+    歌词从哪开始动；前奏/间奏标记从起句开始0.30s淡出。
+    """
     n = len(lines)
     i = bisect.bisect_right(times, t) - 1
+
+    def marker_alpha(idx):
+        # 标记从起句开始0.30s淡出，起句前不提前消失
+        return min(1.0, max(0.0, 1.0 - (t - times[idx]) / 0.30))
+
+    def transition(idx):
+        """切到第 idx 行的过渡状态（idx 为新行）。"""
+        p = ease((t - (times[idx] - LEAD)) / TRANS)
+        if idx == 0:
+            return 0.0, {0: p}, "前奏", marker_alpha(0), None, False
+        offset = (idx - 1) + p
+        if (times[idx] - sing_ends[idx - 1]) > 4.0:
+            return offset, {idx: p}, "间奏", marker_alpha(idx), None, False
+        return offset, {idx - 1: 1.0 - p, idx: p}, None, 0.0, None, False
+
+    # 过渡尾段: 已越过当前行起句但未收尾，仍按同一曲线收尾
+    if i >= 0 and t < times[i] - LEAD + TRANS:
+        return transition(i)
+    if i + 1 < n and t >= times[i + 1] - LEAD:
+        return transition(i + 1)
     if i < 0:
-        # 前奏: 第一行待唱, 扫光停在行首
+        # 前奏: 第一行待唱
         return 0.0, {}, "前奏", 1.0, None, True
     nxt = times[i + 1] if i + 1 < n else duration
     long_gap = (nxt - sing_ends[i]) > 4.0
-    # 扫光 x
-    def sweep_x():
-        ct = char_times[i]
-        if not ct:
-            return None
-        xs = Renderer.char_x_cache[i]
-        if t <= ct[0]:
-            return xs[0][0]
-        if t >= sing_ends[i]:
-            return xs[-1][1]
-        j = bisect.bisect_right(ct, t) - 1
-        j = min(j, len(ct) - 1)
-        seg_end = ct[j + 1] if j + 1 < len(ct) else sing_ends[i]
-        frac = (t - ct[j]) / max(0.05, seg_end - ct[j])
-        return xs[j][0] + frac * (xs[j][1] - xs[j][0])
-    if t < times[i] + TRANS:
-        # 行切换过渡
-        p = ease((t - times[i]) / TRANS)
-        prev_off = float(i - 1) if i > 0 else 0.0
-        offset = prev_off + (i - prev_off) * p
-        hl = {i: p}
-        marker, ma = None, 0.0
-        if i == 0:
-            marker, ma = "前奏", 1.0 - p
-        else:
-            prev_long = (times[i] - sing_ends[i - 1]) > 4.0
-            if prev_long:
-                marker, ma = "间奏", 1.0 - p
-            else:
-                hl[i - 1] = 1.0 - p
-        return offset, hl, marker, ma, (i, sweep_x()), False
     if t <= sing_ends[i] or not long_gap:
-        return float(i), {i: 1.0}, None, 0.0, (i, sweep_x()), False
+        return float(i), {i: 1.0}, None, 0.0, None, False
     # 间奏/尾奏: 高亮淡出后静态低亮, 歌词保持显示
     marker = "间奏" if i + 1 < n else "尾奏"
     if t < sing_ends[i] + TRANS:
         p = ease((t - sing_ends[i]) / TRANS)
-        return float(i), {i: 1.0 - p}, marker, p, (i, sweep_x()), False
+        return float(i), {i: 1.0 - p}, marker, p, None, False
     return float(i), {}, marker, 1.0, None, True
 
 def frame_key(offset, hl, marker, ma, sweep, progress):
@@ -403,13 +384,12 @@ def render_video(src, cover, title, artist, album, lines, times, char_times,
                  sing_ends, duration, out_mp4, small=False):
     base = make_base(cover, title, artist, album)
     renderer = Renderer(base, lines)
-    Renderer.char_x_cache = renderer.char_x
     total_frames = int(math.ceil(duration * FPS))
 
     # 预计算每帧状态, 找出画面真正变化的帧。静态段(前奏/间奏/尾奏/句间
     # 空隙)内画面不变, 只编码变化的那一帧, 靠时间戳撑满时长; 进度条
     # 0.5% 步进包含在 key 里, 静态段内进度条每步进一格多编码一帧,
-    # 不会冻结后跳变。唱歌扫光/过渡帧逐帧变化, 仍是 60fps。
+    # 不会冻结后跳变。过渡帧逐帧变化, 仍是 60fps; 整行高亮稳定段画面不变省帧。
     states, fed = [], []          # fed: 喂给编码器的原始帧号
     prev_key = None
     for k in range(total_frames):
@@ -485,7 +465,7 @@ def main():
     ap.add_argument("--album", default=None)
     ap.add_argument("--out", required=True)
     ap.add_argument("--lrc", default=None, help="复用已有修正时间 .lrc, 跳过 whisper")
-    ap.add_argument("--char-times", default=None, help="复用字级时间 json (逐字扫光)")
+    ap.add_argument("--char-times", default=None, help="复用字级时间 json (对齐数据, 整行高亮渲染不用)")
     ap.add_argument("--small", action="store_true", help="小文件版 720x1280, 仅用户嫌下载慢时")
     ap.add_argument("--zip-prefix", default=None)
     ap.add_argument("--skip-mp3", action="store_true")

@@ -6,14 +6,14 @@ namespace SongApp;
 /// <summary>
 /// Linux 版渲染器(SkiaSharp 移植,版式与 Windows 版逐项一致):
 /// 1080x1920,封面380px顶部圆角阴影,歌名/歌手/专辑各一行+分隔线,
-/// 当前行52px整行高亮,上下行42px低亮,0.55s平滑滚动+淡入淡出,
+/// 当前行与上下行同为48px粗体、只变亮度,0.45s过渡起句时启动、零提前,
 /// 间奏歌词保持显示变暗+右上角标记,底部进度条,静态帧复用。
 /// 文字预渲染成 alpha 精灵,字节数组并行合成;帧为 BGRA rawvideo。
 /// </summary>
 public class Renderer
 {
     public const int W = 1080, H = 1920, FPS = 60;
-    const double CenterY = 1130, Spacing = 98, CoverSize = 380, CoverY = 84, Trans = 0.55;
+    const double CenterY = 1130, Spacing = 98, CoverSize = 380, CoverY = 84, Trans = 0.45, Lead = 0.0;
     readonly double _curSize, _dimSize;
 
     readonly List<string> _lines;
@@ -39,8 +39,8 @@ public class Renderer
         List<string> lines, List<double> times, List<double[]> charTimes,
         List<double> singEnds, double duration, double lyricScale = 1.0)
     {
-        _curSize = 52 * lyricScale;
-        _dimSize = 42 * lyricScale;
+        _curSize = 48 * lyricScale;
+        _dimSize = 48 * lyricScale;
         _lines = lines; _times = times; _charTimes = charTimes;
         _singEnds = singEnds; _duration = duration;
         _bold = LoadTypeface(Tools.FontBold, bold: true);
@@ -48,7 +48,7 @@ public class Renderer
         _base = MakeBase(coverPath, title, artist, album);
         foreach (var line in lines)
         {
-            _dim.Add(MakeSprite(line, FitSize(line, _dimSize), _regular));
+            _dim.Add(MakeSprite(line, FitSize(line, _dimSize), _bold));
             _cur.Add(MakeSprite(line, FitSize(line, _curSize), _bold));
         }
         foreach (var m in new[] { "前奏", "间奏", "尾奏" })
@@ -208,27 +208,38 @@ public class Renderer
         canvas.DrawText(text, (float)((W - tw) / 2), (float)(cy + size * 0.35), paint);
     }
 
-    static double Ease(double p) => p * p * (3 - 2 * p);
+        // 梯形速度曲线: 峰值速度1.22/T（smoothstep为1.5/T），换行帧间变化更小
+    static double Ease(double p)
+    {
+        const double a = 0.18, vmax = 1.0 / (1.0 - a);
+        if (p < a) return vmax * p * p / (2 * a);
+        if (p > 1 - a) return 1.0 - vmax * (1 - p) * (1 - p) / (2 * a);
+        return vmax * (p - a / 2);
+    }
 
     (double, Dictionary<int, double>, string, double, int, double, bool) StateAt(double t)
     {
         int n = _lines.Count;
         int i = _times.BinarySearch(t);
         i = i >= 0 ? i : ~i - 1;
+        // 行切换过渡起句时才启动、共0.45s，零提前：模型对齐到哪，
+        // 歌词从哪开始动；前奏/间奏标记从起句开始0.30s淡出
+        double MarkerAlpha(int idx) =>
+            Math.Clamp(1.0 - (t - _times[idx]) / 0.30, 0, 1);
+        (double, Dictionary<int, double>, string, double, int, double, bool) Transition(int idx)
+        {
+            double p = Ease((t - (_times[idx] - Lead)) / Trans);
+            if (idx == 0) return (0, new() { [0] = p }, "前奏", MarkerAlpha(0), 0, -1, false);
+            double offset = (idx - 1) + p;
+            if (_times[idx] - _singEnds[idx - 1] > 4.0)
+                return (offset, new() { [idx] = p }, "间奏", MarkerAlpha(idx), idx, -1, false);
+            return (offset, new() { [idx - 1] = 1 - p, [idx] = p }, null, 0, idx, -1, false);
+        }
+        if (i >= 0 && t < _times[i] - Lead + Trans) return Transition(i);
+        if (i + 1 < n && t >= _times[i + 1] - Lead) return Transition(i + 1);
         if (i < 0) return (0, new(), "前奏", 1.0, -1, 0, true);
         double next = i + 1 < n ? _times[i + 1] : _duration;
         bool longGap = next - _singEnds[i] > 4.0;
-        if (t < _times[i] + Trans)
-        {
-            double p = Ease((t - _times[i]) / Trans);
-            double prevOff = i > 0 ? i - 1 : 0;
-            var hl = new Dictionary<int, double> { [i] = p };
-            string marker = null; double ma = 0;
-            if (i == 0) { marker = "前奏"; ma = 1 - p; }
-            else if (_times[i] - _singEnds[i - 1] > 4.0) { marker = "间奏"; ma = 1 - p; }
-            else hl[i - 1] = 1 - p;
-            return (prevOff + (i - prevOff) * p, hl, marker, ma, i, -1, false);
-        }
         if (t <= _singEnds[i] || !longGap)
             return (i, new() { [i] = 1.0 }, null, 0, i, -1, false);
         string mk = i + 1 < n ? "间奏" : "尾奏";
@@ -272,7 +283,7 @@ public class Renderer
             else if (y > 1540) edge = Math.Max(0, (1600 - y) / 60);
             if (edge <= 0.02) continue;
             double wgt = hl.TryGetValue(i, out var w) ? w : 0;
-            double dimGray = Math.Max(38.0, 135.0 - 24.0 * dist) * edge;
+            double dimGray = Math.Max(30.0, 105.0 - 20.0 * dist) * edge;
             if (wgt < 0.02)
             {
                 Paste(_dim[i], y, dimGray, 1.0, -1);
@@ -314,11 +325,11 @@ public class Renderer
         if (sweepX >= 0)
         {
             colGray = new float[dw];
-            double soft = 26.0 * scale;
+            double soft = 40.0 * scale;
             for (int x = 0; x < dw; x++)
             {
                 double p = 1.0 / (1.0 + Math.Exp(
-                    -Math.Clamp((sweepX - x) / (soft / 4.0), -30, 30)));
+                    -Math.Clamp((sweepX - soft / 2 - x) / (soft / 4.0), -30, 30)));
                 colGray[x] = (float)((105.0 + (255.0 - 105.0) * p) * (gray / 255.0));
             }
         }
@@ -357,7 +368,7 @@ public class Renderer
         });
     }
 
-    /// <summary>把精灵以灰度 gray、透明度 alpha 贴到中心 y。sweepX>=0 时逐列扫光。</summary>
+    /// <summary>把精灵以灰度 gray、透明度 alpha 贴到中心 y。sweepX 恒为 -1，整行高亮。</summary>
     void Paste(Sprite sp, double cy, double gray, double alpha, double sweepX,
         double rightAlignX = -1)
     {
@@ -365,16 +376,16 @@ public class Renderer
             ? (int)Math.Round(rightAlignX - sp.Width)
             : (int)Math.Round((W - sp.Width) / 2.0);
         int y0 = (int)Math.Round(cy - sp.Height / 2.0);
-        // 扫光逐列灰度
+        // 逐列灰度(整行高亮时 sweepX=-1 不走此路)
         float[] colGray = null;
         if (sweepX >= 0)
         {
             colGray = new float[sp.Width];
-            double soft = 26.0;
+            double soft = 40.0;
             for (int x = 0; x < sp.Width; x++)
             {
                 double p = 1.0 / (1.0 + Math.Exp(
-                    -Math.Clamp((sweepX - x) / (soft / 4.0), -30, 30)));
+                    -Math.Clamp((sweepX - soft / 2 - x) / (soft / 4.0), -30, 30)));
                 colGray[x] = (float)((105.0 + (255.0 - 105.0) * p) * (gray / 255.0));
             }
         }

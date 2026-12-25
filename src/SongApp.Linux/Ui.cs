@@ -197,7 +197,7 @@ public sealed class MainWindow : Window
         header.Children.Add(titleStack);
         var badge = new TextBlock
         {
-            Text = "v1.1.0 · Linux", FontSize = 12, Foreground = Brush(Muted),
+            Text = "v1.1.2 · Linux", FontSize = 12, Foreground = Brush(Muted),
             VerticalAlignment = VerticalAlignment.Center
         };
         Grid.SetColumn(badge, 1);
