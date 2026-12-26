@@ -1345,7 +1345,11 @@ public class DesktopLyricWindow : Window
         _lockBtn.Click += (_, _) => SetLocked(true);
         _colorBtn.Click += (_, _) =>
         {
-            var menu = new ContextMenu();
+            var menu = new ContextMenu
+            {
+                Background = Brushes.White,
+                Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+            };
             string[] names = { "黄", "青", "绿", "粉", "橙", "白" };
             for (int k = 0; k < Palette.Length; k++)
             {
@@ -1353,6 +1357,7 @@ public class DesktopLyricWindow : Window
                 var item = new MenuItem
                 {
                     Header = names[k],
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
                     Icon = new Border
                     {
                         Width = 14, Height = 14, CornerRadius = new CornerRadius(3),
@@ -1376,7 +1381,11 @@ public class DesktopLyricWindow : Window
             };
             foreach (var (gname, ga, gb) in grads)
             {
-                var gitem = new MenuItem { Header = gname };
+                var gitem = new MenuItem
+                {
+                    Header = gname,
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                };
                 gitem.Click += (_, _) =>
                 {
                     _gradient = (ga, gb); _customColor = null;
@@ -1385,7 +1394,11 @@ public class DesktopLyricWindow : Window
                 menu.Items.Add(gitem);
             }
             menu.Items.Add(new Separator());
-            var custom = new MenuItem { Header = "自选调色盘…" };
+            var custom = new MenuItem
+            {
+                Header = "自选调色盘…",
+                Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+            };
             custom.Click += (_, _) => PickCustomColor();
             menu.Items.Add(custom);
             menu.PlacementTarget = _colorBtn;
@@ -1441,6 +1454,7 @@ public class DesktopLyricWindow : Window
         {
             Text = "点一个颜色", Margin = new Thickness(0, 0, 0, 10),
             FontSize = 14,
+            Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
         });
         // 调色盘: 12 色相 x 5 明度 + 灰阶行
         for (int row = 0; row < 6; row++)

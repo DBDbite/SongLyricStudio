@@ -1,4 +1,4 @@
-# SongLyricStudio v1.1.10
+# SongLyricStudio v1.1.11
 
 把一首歌的音频文件做成 **320kbps MP3（带封面和内嵌同步歌词）** 和 **竖屏同步歌词 MP4** 的桌面软件，提供 Windows 与 Linux 两个版本。
 
@@ -10,8 +10,8 @@
 
 成品包在 [Releases](https://github.com/DBDbite/SongLyricStudio/releases) 页面：
 
-- **Windows**：`SongLyricStudio-v1.1.10-windows.zip`，解压即用（自带 ffmpeg、curl、faster-whisper 引擎与 small 模型、字体）
-- **Linux**：`SongLyricStudio-v1.1.10-linux.zip`，解压后运行 `song-lyric-studio`；需系统装有 ffmpeg / ffprobe / curl，歌词对齐需 faster-whisper 环境（见包内说明）
+- **Windows**：`SongLyricStudio-v1.1.11-windows.zip`，解压即用（自带 ffmpeg、curl、faster-whisper 引擎与 small 模型、字体）
+- **Linux**：`SongLyricStudio-v1.1.11-linux.zip`，解压后运行 `song-lyric-studio`；需系统装有 ffmpeg / ffprobe / curl，歌词对齐需 faster-whisper 环境（见包内说明）
 
 ## 功能
 
