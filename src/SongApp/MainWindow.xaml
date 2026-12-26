@@ -1,12 +1,18 @@
 <Window x:Class="SongApp.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="歌曲 MP3 / 同步歌词 MP4  v1.2.2" Width="1080" Height="920"
+        Title="歌曲 MP3 / 同步歌词 MP4  v1.2.3" Width="1080" Height="920"
         Background="{StaticResource BgBrush}" Foreground="{StaticResource TextBrush}"
         MinWidth="940" MinHeight="760"
         WindowStartupLocation="CenterScreen"
         Icon="app.ico"
+        WindowStyle="None" ResizeMode="CanResizeWithGrip"
         AllowDrop="True" Drop="OnDrop" DragOver="OnDragOver" DragLeave="OnDragLeave">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0" ResizeBorderThickness="6"
+                      GlassFrameThickness="0" CornerRadius="0"
+                      UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
     <!-- 按转化流程纵向排: 选歌 -> 歌曲信息/歌词 -> 导出。
          视觉母题是图标的三条歌词线: 顶栏小标记 + 步骤编号, 中间一条玫瑰粉。 -->
     <Grid Margin="26,20,26,18">
@@ -16,9 +22,10 @@
         </Grid.RowDefinitions>
 
         <!-- 顶栏: 歌词线标记 + 标题 + 转化/播放分段页签 -->
-        <Grid Grid.Row="0">
+        <Grid Grid.Row="0" MouseLeftButtonDown="TitleBar_Drag" Background="Transparent">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -32,7 +39,7 @@
                             HorizontalAlignment="Left"/>
                 </StackPanel>
                 <StackPanel Margin="16,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="歌曲 MP3 / 同步歌词 MP4  v1.2.2" FontSize="21" FontWeight="Bold"/>
+                    <TextBlock Text="歌曲 MP3 / 同步歌词 MP4  v1.2.3" FontSize="21" FontWeight="Bold"/>
                     <TextBlock Text="选一首歌，自动找歌词对齐，导出 320k MP3 和竖屏同步歌词 MP4"
                                FontSize="12.5" Foreground="{StaticResource MutedBrush}" Margin="0,3,0,0"/>
                 </StackPanel>
@@ -48,6 +55,18 @@
                             Style="{StaticResource GhostButton}" Click="OnShowPlayer"/>
                 </StackPanel>
             </Border>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top"
+                        Margin="14,-8,-14,0">
+                <Button Content="—" Width="44" Height="32" FontSize="13"
+                        Background="Transparent" BorderThickness="0"
+                        Foreground="{StaticResource MutedBrush}" Click="Min_Click"/>
+                <Button Content="▢" Width="44" Height="32" FontSize="13"
+                        Background="Transparent" BorderThickness="0"
+                        Foreground="{StaticResource MutedBrush}" Click="Max_Click"/>
+                <Button Content="✕" Width="44" Height="32" FontSize="13"
+                        Background="Transparent" BorderThickness="0"
+                        Foreground="{StaticResource MutedBrush}" Click="Close_Click"/>
+            </StackPanel>
         </Grid>
 
         <!-- 转化页 -->
@@ -175,7 +194,8 @@
                         </Grid>
                         <TextBox x:Name="LyricsBox" Grid.Row="1" MinHeight="130" FontSize="13"
                                  Margin="0,13,0,0"
-                                 AcceptsReturn="True" AllowDrop="True"
+                                 AcceptsReturn="True" WindowStyle="None" ResizeMode="CanResizeWithGrip"
+        AllowDrop="True"
                                  PreviewDragOver="OnLyricsDragOver" Drop="OnLyricsDrop"
                                  VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"
                                  VerticalContentAlignment="Top" Padding="14,12"/>

@@ -8,7 +8,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>歌曲MP3-MP4</AssemblyName>
     <RootNamespace>SongApp</RootNamespace>
-    <Version>1.2.2</Version>
+    <Version>1.2.3</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
