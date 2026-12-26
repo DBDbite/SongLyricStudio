@@ -194,8 +194,7 @@
                         </Grid>
                         <TextBox x:Name="LyricsBox" Grid.Row="1" MinHeight="130" FontSize="13"
                                  Margin="0,13,0,0"
-                                 AcceptsReturn="True" WindowStyle="None" ResizeMode="CanResizeWithGrip"
-        AllowDrop="True"
+                                 AcceptsReturn="True" AllowDrop="True"
                                  PreviewDragOver="OnLyricsDragOver" Drop="OnLyricsDrop"
                                  VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"
                                  VerticalContentAlignment="Top" Padding="14,12"/>
