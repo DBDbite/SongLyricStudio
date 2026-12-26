@@ -554,14 +554,18 @@ public class PlayerPage : UserControl
             string dir = Path.Combine(Path.GetTempPath(), "SongLyricStudio-mv");
             Directory.CreateDirectory(dir);
             string src = c.EmbedUrl.Replace("&", "&amp;");
+            bool direct = c.EmbedUrl.Contains(".mp4");
+            string player = direct
+                ? $"<video src=\"{src}\" autoplay controls " +
+                  "style=\"width:100%;height:100%;background:#000\"></video>"
+                : $"<iframe src=\"{src}\" referrerpolicy=\"origin\" " +
+                  "allow=\"autoplay; encrypted-media; fullscreen\" allowfullscreen></iframe>";
             File.WriteAllText(Path.Combine(dir, "player.html"),
                 "<!doctype html><html><head><meta charset=utf-8>" +
                 "<meta name=referrer content=origin>" +
                 "<style>html,body{margin:0;height:100%;background:#000}" +
                 "iframe{width:100%;height:100%;border:0}</style></head><body>" +
-                $"<iframe src=\"{src}\" referrerpolicy=\"origin\" " +
-                "allow=\"autoplay; encrypted-media; fullscreen\" allowfullscreen></iframe>" +
-                "</body></html>");
+                player + "</body></html>");
             _mvWeb.CoreWebView2.SetVirtualHostNameToFolderMapping(
                 "mv.songlyricstudio.local", dir,
                 Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind.Allow);

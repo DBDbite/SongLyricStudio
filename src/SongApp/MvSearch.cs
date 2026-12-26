@@ -19,11 +19,13 @@ public static class MvSearch
 
     static string Fetch(string url, string referer = null, string cookieJar = null)
     {
-        string tmp = Path.Combine(Path.GetTempPath(),
+        string dir = Path.Combine(AppContext.BaseDirectory, ".mvtmp");
+        Directory.CreateDirectory(dir);
+        string tmp = Path.Combine(dir,
             "mv-" + Guid.NewGuid().ToString("N")[..8] + ".tmp");
         try
         {
-            if (!Tools.CurlGet(url, tmp, null, 20, referer, cookieJar)) return null;
+            if (!Tools.CurlGet(url, tmp, m => Console.Error.WriteLine("[mv] "+m), 20, referer, cookieJar)) { Console.Error.WriteLine("[mv] fetch fail "+url); return null; }
             return File.ReadAllText(tmp);
         }
         catch { return null; }
@@ -99,7 +101,9 @@ public static class MvSearch
         // 2) B站 (需先取 cookie, 否则搜索接口拦)
         try
         {
-            string jar = Path.Combine(Path.GetTempPath(), "bili-" +
+            string jarDir = Path.Combine(AppContext.BaseDirectory, ".mvtmp");
+            Directory.CreateDirectory(jarDir);
+            string jar = Path.Combine(jarDir, "bili-" +
                 Guid.NewGuid().ToString("N")[..8] + ".cookie");
             Fetch("https://www.bilibili.com/", "https://www.bilibili.com/", jar);
             string json = Fetch(
@@ -125,6 +129,45 @@ public static class MvSearch
                         list.Add(new MvCandidate("B站", t, author, dur,
                             $"https://player.bilibili.com/player.html?bvid={bvid}&autoplay=1&high_quality=1&danmaku=0",
                             $"https://www.bilibili.com/video/{bvid}", false));
+                    }
+            }
+        }
+        catch { }
+
+        // 2.5) 网易云官方 MV 库: 歌名歌手严格匹配, 直链 mp4 软件内播
+        try
+        {
+            string json = Fetch(
+                "https://music.163.com/api/search/get?type=1004&offset=0&limit=20&s=" +
+                Uri.EscapeDataString($"{artist} {title}"));
+            if (json != null)
+            {
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("result", out var result) &&
+                    result.TryGetProperty("mvs", out var mvs))
+                    foreach (var r in mvs.EnumerateArray())
+                    {
+                        string name = r.TryGetProperty("name", out var x) ? x.GetString() : "";
+                        string ra = r.TryGetProperty("artistName", out x) ? x.GetString() : "";
+                        if (Norm(name) != Norm(title) || Norm(ra) != Norm(artist))
+                            continue;
+                        long id = r.TryGetProperty("id", out x) ? x.GetInt64() : 0;
+                        double dur = r.TryGetProperty("duration", out x)
+                            ? x.GetInt64() / 1000.0 : 0;
+                        string detail = Fetch(
+                            $"https://music.163.com/api/mv/detail?id={id}&type=mp4");
+                        if (detail == null) continue;
+                        using var ddoc = JsonDocument.Parse(detail);
+                        if (!ddoc.RootElement.TryGetProperty("data", out var data) ||
+                            !data.TryGetProperty("brs", out var brs)) continue;
+                        string best = null; int bestBr = -1;
+                        foreach (var br in brs.EnumerateObject())
+                            if (int.TryParse(br.Name, out int b) && b > bestBr)
+                            { bestBr = b; best = br.Value.GetString(); }
+                        if (best == null) continue;
+                        list.Add(new MvCandidate("网易云官方MV", $"{ra} - {name}",
+                            ra, dur, best,
+                            $"https://music.163.com/#/mv?id={id}", false));
                     }
             }
         }
