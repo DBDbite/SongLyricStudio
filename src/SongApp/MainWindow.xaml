@@ -1,7 +1,7 @@
 <Window x:Class="SongApp.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="歌曲 MP3 / 同步歌词 MP4" Width="1080" Height="920"
+        Title="歌曲 MP3 / 同步歌词 MP4  v1.2.1" Width="1080" Height="920"
         Background="{StaticResource BgBrush}" Foreground="{StaticResource TextBrush}"
         MinWidth="940" MinHeight="760"
         WindowStartupLocation="CenterScreen"

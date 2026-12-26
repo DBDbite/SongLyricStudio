@@ -19,7 +19,7 @@ public static class Program
                     Console.WriteLine(HelpText);
                     return 0;
                 case "--version":
-                    Console.WriteLine("song-lyric-studio 1.2.0 (Linux)");
+                    Console.WriteLine("song-lyric-studio 1.2.1 (Linux)");
                     return 0;
                 case "--find-mv":
                     return FindMv(args.Skip(1).ToArray());
@@ -43,7 +43,7 @@ public static class Program
             .LogToTrace();
 
     public const string HelpText = """
-        song-lyric-studio 1.2.0 — 歌曲 MP3 / 同步歌词 MP4(Linux 版,给 Muse 自己跑)
+        song-lyric-studio 1.2.1 — 歌曲 MP3 / 同步歌词 MP4(Linux 版,给 Muse 自己跑)
 
         用法:
           song-lyric-studio                       打开图形界面
