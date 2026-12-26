@@ -1489,8 +1489,11 @@ public class DesktopLyricWindow : Window
                 int idx = k;
                 var item = new MenuItem
                 {
-                    Header = names[k],
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                    Header = new TextBlock
+                    {
+                        Text = names[k], FontSize = 14,
+                        Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                    },
                     Icon = new Border
                     {
                         Width = 14, Height = 14, CornerRadius = new CornerRadius(3),
@@ -1516,8 +1519,11 @@ public class DesktopLyricWindow : Window
             {
                 var gitem = new MenuItem
                 {
-                    Header = gname,
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                    Header = new TextBlock
+                    {
+                        Text = gname, FontSize = 14,
+                        Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                    },
                 };
                 gitem.Click += (_, _) =>
                 {
@@ -1529,16 +1535,22 @@ public class DesktopLyricWindow : Window
             menu.Items.Add(new Separator());
             var dimMenu = new MenuItem
             {
-                Header = "另一行颜色",
-                Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                Header = new TextBlock
+                {
+                    Text = "另一行颜色", FontSize = 14,
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                },
             };
             for (int k = 0; k < Palette.Length; k++)
             {
                 int idx = k;
                 var ditem = new MenuItem
                 {
-                    Header = names[k],
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                    Header = new TextBlock
+                    {
+                        Text = names[k], FontSize = 14,
+                        Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                    },
                     Icon = new Border
                     {
                         Width = 14, Height = 14, CornerRadius = new CornerRadius(3),
@@ -1554,8 +1566,11 @@ public class DesktopLyricWindow : Window
             }
             var dimCustom = new MenuItem
             {
-                Header = "自选调色盘…",
-                Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                Header = new TextBlock
+                {
+                    Text = "自选调色盘…", FontSize = 14,
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                },
             };
             dimCustom.Click += (_, _) => PickCustomColor(dim: true);
             dimMenu.Items.Add(dimCustom);
@@ -1563,8 +1578,11 @@ public class DesktopLyricWindow : Window
             menu.Items.Add(new Separator());
             var custom = new MenuItem
             {
-                Header = "自选调色盘…",
-                Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                Header = new TextBlock
+                {
+                    Text = "自选调色盘…", FontSize = 14,
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                },
             };
             custom.Click += (_, _) => PickCustomColor();
             menu.Items.Add(custom);
