@@ -1274,6 +1274,19 @@ public class DesktopLyricWindow : Window
     readonly TextBlock _bottom = MakeLine(HorizontalAlignment.Right);
     readonly Button _closeBtn = MakeTopBtn("✕");
     readonly Button _lockBtn = MakeTopBtn("🔒");
+    readonly Button _colorBtn = MakeTopBtn("🎨");
+    static readonly Color[] Palette =
+    {
+        Color.FromRgb(0xFF, 0xD9, 0x3D), // 黄
+        Color.FromRgb(0x4D, 0xE3, 0xFF), // 青
+        Color.FromRgb(0x7C, 0xFF, 0x6B), // 绿
+        Color.FromRgb(0xFF, 0x7A, 0xC8), // 粉
+        Color.FromRgb(0xFF, 0x9A, 0x3D), // 橙
+        Colors.White,
+    };
+    int _colorIdx;
+    string _lastCur, _lastNext;
+    bool _lastTop = true;
     StackPanel _topBar;
     public bool Locked { get; private set; }
 
@@ -1328,12 +1341,18 @@ public class DesktopLyricWindow : Window
 
         _closeBtn.Click += (_, _) => Close();
         _lockBtn.Click += (_, _) => SetLocked(true);
+        _colorBtn.Click += (_, _) =>
+        {
+            _colorIdx = (_colorIdx + 1) % Palette.Length;
+            SetLines(_lastCur, _lastNext, _lastTop);
+        };
         var topBar = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
         };
+        topBar.Children.Add(_colorBtn);
         topBar.Children.Add(_lockBtn);
         topBar.Children.Add(_closeBtn);
         _topBar = topBar;
@@ -1359,7 +1378,8 @@ public class DesktopLyricWindow : Window
 
     public void SetLines(string cur, string next, bool curIsTop)
     {
-        var bright = new SolidColorBrush(Color.FromRgb(0xFF, 0xD9, 0x3D));
+        _lastCur = cur; _lastNext = next; _lastTop = curIsTop;
+        var bright = new SolidColorBrush(Palette[_colorIdx]);
         var dim = new SolidColorBrush(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF));
         if (curIsTop)
         {
