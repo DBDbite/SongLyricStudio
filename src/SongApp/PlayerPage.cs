@@ -1100,6 +1100,13 @@ public class PlayerPage : UserControl
 
     void ToggleDesktopLyrics()
     {
+        if (_deskWin != null && _deskWin.IsVisible && _deskWin.Locked)
+        {
+            _deskWin.SetLocked(false);
+            _deskBtn.Content = "关闭桌面歌词";
+            _status.Text = "桌面歌词已解锁";
+            return;
+        }
         if (_deskWin != null && _deskWin.IsVisible)
         {
             _deskWin.Close();
@@ -1265,10 +1272,40 @@ public class DesktopLyricWindow : Window
     // KTV 式双行: 上行靠左、下行靠右, 唱到哪行哪行亮, 上下交替不滚动
     readonly TextBlock _top = MakeLine(HorizontalAlignment.Left);
     readonly TextBlock _bottom = MakeLine(HorizontalAlignment.Right);
+    readonly Button _closeBtn = MakeTopBtn("✕");
+    readonly Button _lockBtn = MakeTopBtn("🔒");
+    StackPanel _topBar;
+    public bool Locked { get; private set; }
+
+    static Button MakeTopBtn(string text) => new()
+    {
+        Content = text, Width = 26, Height = 26,
+        Background = new SolidColorBrush(Color.FromArgb(0x66, 0x00, 0x00, 0x00)),
+        Foreground = Brushes.White, BorderThickness = new Thickness(0),
+        FontSize = 12, Margin = new Thickness(4, 0, 0, 0),
+    };
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    /// <summary>锁定 = 鼠标穿透, 不会误点/误拖; 从播放页「桌面歌词」按钮解锁。</summary>
+    public void SetLocked(bool locked)
+    {
+        Locked = locked;
+        _topBar.Visibility = locked ? Visibility.Collapsed : Visibility.Visible;
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        const int GWL_EXSTYLE = -20, WS_EX_TRANSPARENT = 0x20, WS_EX_LAYERED = 0x80000;
+        int style = GetWindowLong(hwnd, GWL_EXSTYLE);
+        style = locked ? style | WS_EX_TRANSPARENT | WS_EX_LAYERED
+                       : style & ~WS_EX_TRANSPARENT;
+        SetWindowLong(hwnd, GWL_EXSTYLE, style);
+    }
 
     static TextBlock MakeLine(HorizontalAlignment align) => new()
     {
-        FontSize = 32, FontWeight = FontWeights.Bold,
+        FontSize = 21, FontWeight = FontWeights.Bold,
         HorizontalAlignment = align,
         TextTrimming = TextTrimming.CharacterEllipsis,
         Effect = new DropShadowEffect
@@ -1284,21 +1321,22 @@ public class DesktopLyricWindow : Window
         Background = Brushes.Transparent;
         Topmost = true;
         ShowInTaskbar = false;
-        Width = 900; Height = 118;
+        Width = 620; Height = 82;
         var area = SystemParameters.WorkArea;
         Left = area.Left + (area.Width - Width) / 2;
         Top = area.Bottom - Height - 36;
 
-        var close = new Button
+        _closeBtn.Click += (_, _) => Close();
+        _lockBtn.Click += (_, _) => SetLocked(true);
+        var topBar = new StackPanel
         {
-            Content = "✕", Width = 26, Height = 26,
+            Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Top,
-            Background = new SolidColorBrush(Color.FromArgb(0x66, 0x00, 0x00, 0x00)),
-            Foreground = Brushes.White, BorderThickness = new Thickness(0),
-            FontSize = 13,
         };
-        close.Click += (_, _) => Close();
+        topBar.Children.Add(_lockBtn);
+        topBar.Children.Add(_closeBtn);
+        _topBar = topBar;
 
         var stack = new StackPanel
         {
@@ -1311,7 +1349,7 @@ public class DesktopLyricWindow : Window
 
         var grid = new Grid();
         grid.Children.Add(stack);
-        grid.Children.Add(close);
+        grid.Children.Add(_topBar);
         Content = grid;
         MouseLeftButtonDown += (_, e) =>
         {

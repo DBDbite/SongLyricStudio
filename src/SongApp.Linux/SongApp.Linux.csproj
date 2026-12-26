@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>song-lyric-studio</AssemblyName>
     <RootNamespace>SongAppLinux</RootNamespace>
-    <Version>1.1.9</Version>
+    <Version>1.1.10</Version>
     <PublishSingleFile>true</PublishSingleFile>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
