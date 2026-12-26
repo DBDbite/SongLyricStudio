@@ -12,6 +12,7 @@ using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using Microsoft.Web.WebView2.Wpf;
 
 namespace SongApp;
 
@@ -89,6 +90,21 @@ public class PlayerPage : UserControl
         Content = "☰ 播放列表", Padding = new Thickness(16, 7, 16, 7),
         Margin = new Thickness(8, 0, 0, 0),
     };
+    readonly Button _mvBtn = new()
+    {
+        Content = "🎬 找MV", Padding = new Thickness(16, 7, 16, 7),
+        Margin = new Thickness(8, 0, 0, 0),
+    };
+    // MV 覆盖层: 左视频 (WebView2 嵌 B站/YouTube/Apple 播放器) + 右候选列表
+    readonly Border _mvBorder = new()
+    {
+        CornerRadius = new CornerRadius(18), ClipToBounds = true,
+        Margin = new Thickness(16), Visibility = Visibility.Collapsed,
+    };
+    readonly ListBox _mvList = new();
+    readonly TextBlock _mvStatus = new() { TextWrapping = TextWrapping.Wrap };
+    WebView2 _mvWeb;
+    List<MvCandidate> _mvCandidates = new();
     readonly Border _playlistBorder = new()
     {
         CornerRadius = new CornerRadius(18), ClipToBounds = true,
@@ -233,6 +249,8 @@ public class PlayerPage : UserControl
             }
         };
         _playlistBtn.Style = (Style)FindResource("GhostButton");
+        _mvBtn.Style = (Style)FindResource("GhostButton");
+        _mvBtn.Click += (_, _) => OpenMv();
         _playlistBtn.Click += (_, _) => TogglePlaylist();
         _player.MediaEnded += (_, _) => PlayAt(_queueIndex + 1);
         _timer.Tick += OnTick;
@@ -243,6 +261,7 @@ public class PlayerPage : UserControl
         btns.Children.Add(openBtn); btns.Children.Add(prevBtn);
         btns.Children.Add(_playBtn); btns.Children.Add(nextBtn);
         btns.Children.Add(_playlistBtn);
+        btns.Children.Add(_mvBtn);
         DockPanel.SetDock(btns, Dock.Left);
         DockPanel.SetDock(_timeLabel, Dock.Right);
         controls.Children.Add(btns);
@@ -339,6 +358,8 @@ public class PlayerPage : UserControl
         _mainGrid.Children.Add(_contentGrid);
         _mainGrid.Children.Add(_placeholder);
         _mainGrid.Children.Add(_playlistBorder);
+        BuildMvOverlay();
+        _mainGrid.Children.Add(_mvBorder);
         _coverPanel.Visibility = Visibility.Collapsed;
         _lyricPanel.Visibility = Visibility.Collapsed;
         _mainGrid.SizeChanged += (_, e) => ApplyLayout(e.NewSize.Width, e.NewSize.Height);
@@ -438,6 +459,117 @@ public class PlayerPage : UserControl
     }
 
     /// <summary>播放列表弹出层: 点按钮从右侧滑出, 再点/点✕/双击选歌收起。</summary>
+    void BuildMvOverlay()
+    {
+        _mvBorder.Background = new SolidColorBrush(Color.FromArgb(0xF5, 0x17, 0x13, 0x10));
+        _mvBorder.BorderBrush = (Brush)FindResource("BorderBrush");
+        _mvBorder.BorderThickness = new Thickness(1);
+        _mvStatus.Foreground = (Brush)FindResource("TextBrush");
+        _mvStatus.FontSize = 14;
+        _mvList.Background = Brushes.Transparent;
+        _mvList.Foreground = (Brush)FindResource("TextBrush");
+        _mvList.BorderThickness = new Thickness(0);
+        _mvList.FontSize = 13.5;
+        ScrollViewer.SetHorizontalScrollBarVisibility(_mvList, ScrollBarVisibility.Disabled);
+        _mvList.SelectionChanged += (_, _) =>
+        {
+            if (_mvList.SelectedIndex >= 0 &&
+                _mvList.SelectedIndex < _mvCandidates.Count)
+                PlayMv(_mvCandidates[_mvList.SelectedIndex]);
+        };
+
+        var header = new DockPanel { Margin = new Thickness(16, 12, 16, 8) };
+        var close = new Button
+        {
+            Content = "✕ 关闭MV", Padding = new Thickness(14, 6, 14, 6),
+            Style = (Style)FindResource("GhostButton"),
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        close.Click += (_, _) => CloseMv();
+        DockPanel.SetDock(close, Dock.Right);
+        header.Children.Add(close);
+        header.Children.Add(_mvStatus);
+
+        var body = new Grid();
+        body.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = new GridLength(1, GridUnitType.Star) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(330) });
+        _mvWeb = new WebView2 { Margin = new Thickness(16, 0, 8, 16) };
+        Grid.SetColumn(_mvWeb, 0);
+        Grid.SetColumn(_mvList, 1);
+        _mvList.Margin = new Thickness(8, 0, 16, 16);
+        body.Children.Add(_mvWeb);
+        body.Children.Add(_mvList);
+
+        var grid = new Grid();
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition
+            { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(header, 0);
+        Grid.SetRow(body, 1);
+        grid.Children.Add(header);
+        grid.Children.Add(body);
+        _mvBorder.Child = grid;
+    }
+
+    async void OpenMv()
+    {
+        string artist = _artistText.Text?.Trim();
+        string title = _titleText.Text?.Trim();
+        if (string.IsNullOrEmpty(title))
+        {
+            _status.Text = "先打开一首歌，再找它的原唱 MV";
+            return;
+        }
+        if (_playing) TogglePlay(); // MV 出声, 本地先暂停
+        _mvBorder.Visibility = Visibility.Visible;
+        _mvStatus.Text = $"正在找 {artist}《{title}》的原唱 MV…";
+        _mvList.Items.Clear();
+        var list = await Task.Run(() =>
+            MvSearch.Search(artist, title, _duration, null));
+        _mvCandidates = list;
+        if (list.Count == 0)
+        {
+            _mvStatus.Text = $"没找到 {artist}《{title}》的 MV（官方和 B站/YouTube 都没有合适的）";
+            return;
+        }
+        foreach (var c in list)
+            _mvList.Items.Add(
+                $"[{c.Source}] {c.Title}\n{c.Uploader}" +
+                (c.DurationSec > 0
+                    ? $" · {(int)c.DurationSec / 60}:{(int)c.DurationSec % 60:D2}" : ""));
+        _mvStatus.Text = list[0].Official
+            ? $"找到官方 MV，正在播放（共 {list.Count} 个候选，右侧可换）"
+            : $"没找到官方 MV，下面是 B站/YouTube 候选（已过滤翻唱优先原唱），正在播第一个";
+        _mvList.SelectedIndex = 0;
+    }
+
+    async void PlayMv(MvCandidate c)
+    {
+        try
+        {
+            await _mvWeb.EnsureCoreWebView2Async();
+            _mvWeb.CoreWebView2.Navigate(c.EmbedUrl);
+        }
+        catch (Exception ex)
+        {
+            _mvStatus.Text = "软件内播放器起不来（可能缺 WebView2 运行时），" +
+                "已用浏览器打开：" + ex.Message;
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    { FileName = c.PageUrl, UseShellExecute = true });
+            }
+            catch { }
+        }
+    }
+
+    void CloseMv()
+    {
+        _mvBorder.Visibility = Visibility.Collapsed;
+        try { _mvWeb.CoreWebView2?.Navigate("about:blank"); } catch { }
+    }
+
     void TogglePlaylist(bool? open = null)
     {
         _playlistOpen = open ?? !_playlistOpen;

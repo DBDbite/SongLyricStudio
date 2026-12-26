@@ -173,11 +173,14 @@ public static class Tools
 
     /// <summary>用系统 curl 下载/请求 URL 到文件(系统 CA,不需要自带包)。</summary>
     public static bool CurlGet(string url, string outFile, Action<string> log = null,
-        int timeoutSec = 60)
+        int timeoutSec = 60, string referer = null, string cookieJar = null)
     {
         string ca = File.Exists(CurlCa) ? $"--cacert {Quote(CurlCa)} " : "";
         string args = $"{ca}-sS -L -m {timeoutSec} " +
-                      $"-H \"User-Agent: SongMp3Mp4/1.0 (personal use)\" -o {Quote(outFile)} {Quote(url)}";
+                      "-H \"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) SongMp3Mp4/1.0\" " +
+                      (referer != null ? $"-H {Quote("Referer: " + referer)} " : "") +
+                      (cookieJar != null ? $"-b {Quote(cookieJar)} -c {Quote(cookieJar)} " : "") +
+                      $"-o {Quote(outFile)} {Quote(url)}";
         try
         {
             var (rc, _, err) = Run(Curl, args);

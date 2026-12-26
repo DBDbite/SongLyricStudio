@@ -19,8 +19,10 @@ public static class Program
                     Console.WriteLine(HelpText);
                     return 0;
                 case "--version":
-                    Console.WriteLine("song-lyric-studio 1.1.2 (Linux)");
+                    Console.WriteLine("song-lyric-studio 1.1.6 (Linux)");
                     return 0;
+                case "--find-mv":
+                    return FindMv(args.Skip(1).ToArray());
                 case "--cli":
                     return RunCli(args.Skip(1).ToArray());
                 default:
@@ -41,7 +43,7 @@ public static class Program
             .LogToTrace();
 
     public const string HelpText = """
-        song-lyric-studio 1.1.2 — 歌曲 MP3 / 同步歌词 MP4(Linux 版,给 Muse 自己跑)
+        song-lyric-studio 1.1.6 — 歌曲 MP3 / 同步歌词 MP4(Linux 版,给 Muse 自己跑)
 
         用法:
           song-lyric-studio                       打开图形界面
@@ -61,7 +63,23 @@ public static class Program
           --mp3-only          只导出 MP3
           --mp4-only          只导出同步歌词 MP4
           --no-whisper        不用 faster-whisper 对齐(时间均匀分布,不准)
+          --find-mv <歌手> <歌名>  找原唱 MV 候选 (Apple 官方优先, B站/YouTube)
         """;
+
+    static int FindMv(string[] args)
+    {
+        if (args.Length < 2)
+        {
+            Console.Error.WriteLine("用法: --find-mv <歌手> <歌名>");
+            return 2;
+        }
+        var list = MvSearch.Search(args[0], args[1], 0, m => Console.WriteLine(m));
+        foreach (var c in list)
+            Console.WriteLine($"[{c.Source}] {c.Title} | {c.Uploader} | " +
+                $"{(c.DurationSec > 0 ? $"{(int)c.DurationSec / 60}:{(int)c.DurationSec % 60:D2}" : "-")} | {c.PageUrl}");
+        Console.WriteLine($"共 {list.Count} 个候选");
+        return list.Count > 0 ? 0 : 1;
+    }
 
     static int RunCli(string[] args)
     {

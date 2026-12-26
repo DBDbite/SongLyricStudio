@@ -72,11 +72,15 @@ public static class Tools
     public static string Quote(string s) => "\"" + s.Replace("\"", "\\\"") + "\"";
 
     /// <summary>用自带 curl 下载/请求 URL 到文件。系统 Schannel 在本机不可用, 必须走自带 curl。</summary>
-    public static bool CurlGet(string url, string outFile, Action<string> log = null, int timeoutSec = 60)
+    public static bool CurlGet(string url, string outFile, Action<string> log = null,
+        int timeoutSec = 60, string referer = null, string cookieJar = null)
     {
         if (!File.Exists(Curl)) { log?.Invoke("缺少自带 curl: " + Curl); return false; }
         string args = $"--cacert {Quote(CurlCa)} -sS -L -m {timeoutSec} " +
-                      $"-H \"User-Agent: SongMp3Mp4/1.0 (personal use)\" -o {Quote(outFile)} {Quote(url)}";
+                      "-H \"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) SongMp3Mp4/1.0\" " +
+                      (referer != null ? $"-H {Quote("Referer: " + referer)} " : "") +
+                      (cookieJar != null ? $"-b {Quote(cookieJar)} -c {Quote(cookieJar)} " : "") +
+                      $"-o {Quote(outFile)} {Quote(url)}";
         var (rc, _, err) = Run(Curl, args);
         if (rc != 0)
         {
