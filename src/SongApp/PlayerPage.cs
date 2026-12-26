@@ -538,8 +538,8 @@ public class PlayerPage : UserControl
                 $"[{c.Source}] {c.Title}\n{c.Uploader}" +
                 (c.DurationSec > 0
                     ? $" · {(int)c.DurationSec / 60}:{(int)c.DurationSec % 60:D2}" : ""));
-        _mvStatus.Text = list[0].Official
-            ? $"找到官方 MV，正在播放（共 {list.Count} 个候选，右侧可换）"
+        _mvStatus.Text = list.Any(c => c.Official)
+            ? $"有官方 MV（Apple 需登录播不动），先播能直接看的原唱版，共 {list.Count} 个候选右侧可换"
             : $"没找到官方 MV，下面是 B站/YouTube 候选（已过滤翻唱优先原唱），正在播第一个";
         _mvList.SelectedIndex = 0;
     }

@@ -51,7 +51,7 @@ public static class MvSearch
         if (a.Length > 0 && Norm(uploader).Contains(a)) score += 25;
         if (Regex.IsMatch(title, @"(?i)official|官方|原版")) score += 20;
         if (Regex.IsMatch(title, @"(?i)\bmv\b|music\s*video|音乐录影|音樂錄影")) score += 15;
-        if (Regex.IsMatch(title, "翻唱|翻自|cover|歌词版|歌詞版|lyric|现场|現場|live|伴奏|karaoke|remix|混剪|teaser|预告|預告|介绍|介紹|指弹|彈唱|弹唱|吉他|unplugged|翻弹|翻彈|钢琴版|鋼琴版"))
+        if (Regex.IsMatch(title, "(?i)翻唱|翻自|cover|歌词版|歌詞版|lyric|现场|現場|live|伴奏|karaoke|remix|混剪|teaser|预告|預告|介绍|介紹|指弹|彈唱|弹唱|吉他|unplugged|翻弹|翻彈|钢琴版|鋼琴版"))
             score -= 80;
         if (songDur > 0 && dur > 0)
         {
@@ -85,7 +85,7 @@ public static class MvSearch
                     if (Norm(ra) != Norm(artist) || Norm(rt) != Norm(title)) continue;
                     string embed = url.Replace("music.apple.com", "embed.music.apple.com");
                     if (list.All(c => c.PageUrl != url))
-                        list.Add(new MvCandidate("Apple Music 官方 MV", $"{ra} - {rt}",
+                        list.Add(new MvCandidate("Apple Music 官方MV·需登录", $"{ra} - {rt}",
                             ra, 0, embed, url, true));
                 }
             }
@@ -164,8 +164,10 @@ public static class MvSearch
         }
         catch { }
 
+        // Apple 官方 MV 嵌入播不动 (完整版要登录, 只有 30 秒预览),
+        // 能直接播的 B站/YouTube 候选排前面自动播, Apple 排后面备查。
         return list
-            .OrderByDescending(c => c.Official)
+            .OrderBy(c => c.Official)
             .ThenByDescending(c => Score(c.Title, c.Uploader, artist, title,
                 c.DurationSec, songDur))
             .Take(15)
