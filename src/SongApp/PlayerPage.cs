@@ -1286,6 +1286,7 @@ public class DesktopLyricWindow : Window
     };
     int _colorIdx;
     Color? _customColor;
+    (Color, Color)? _gradient;
     string _lastCur, _lastNext;
     bool _lastTop = true;
     Border _topBar;
@@ -1360,13 +1361,31 @@ public class DesktopLyricWindow : Window
                 };
                 item.Click += (_, _) =>
                 {
-                    _colorIdx = idx; _customColor = null;
+                    _colorIdx = idx; _customColor = null; _gradient = null;
                     SetLines(_lastCur, _lastNext, _lastTop);
                 };
                 menu.Items.Add(item);
             }
             menu.Items.Add(new Separator());
-            var custom = new MenuItem { Header = "自选颜色…" };
+            (string, Color, Color)[] grads =
+            {
+                ("渐变 黄→橙", Color.FromRgb(0xFF,0xD9,0x3D), Color.FromRgb(0xFF,0x6A,0x00)),
+                ("渐变 青→蓝", Color.FromRgb(0x4D,0xE3,0xFF), Color.FromRgb(0x2B,0x5C,0xFF)),
+                ("渐变 粉→紫", Color.FromRgb(0xFF,0x7A,0xC8), Color.FromRgb(0x8B,0x3D,0xFF)),
+                ("渐变 绿→青", Color.FromRgb(0x7C,0xFF,0x6B), Color.FromRgb(0x00,0xC8,0xC8)),
+            };
+            foreach (var (gname, ga, gb) in grads)
+            {
+                var gitem = new MenuItem { Header = gname };
+                gitem.Click += (_, _) =>
+                {
+                    _gradient = (ga, gb); _customColor = null;
+                    SetLines(_lastCur, _lastNext, _lastTop);
+                };
+                menu.Items.Add(gitem);
+            }
+            menu.Items.Add(new Separator());
+            var custom = new MenuItem { Header = "自选调色盘…" };
             custom.Click += (_, _) => PickCustomColor();
             menu.Items.Add(custom);
             menu.PlacementTarget = _colorBtn;
@@ -1411,66 +1430,75 @@ public class DesktopLyricWindow : Window
 
     void PickCustomColor()
     {
-        var start = _customColor ?? Palette[_colorIdx];
         var win = new Window
         {
-            Title = "自选歌词颜色", Width = 320, Height = 230,
+            Title = "自选调色盘", Width = 380, Height = 330,
             WindowStartupLocation = WindowStartupLocation.CenterScreen,
             Topmost = true, ResizeMode = ResizeMode.NoResize,
         };
-        var preview = new Border
-        {
-            Height = 44, CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(start),
-            Margin = new Thickness(0, 0, 0, 12),
-        };
-        var sliders = new Slider[3];
         var stack = new StackPanel { Margin = new Thickness(16) };
-        stack.Children.Add(preview);
-        string[] labels = { "红", "绿", "蓝" };
-        byte[] init = { start.R, start.G, start.B };
-        for (int k = 0; k < 3; k++)
+        stack.Children.Add(new TextBlock
         {
-            var row = new DockPanel();
-            row.Children.Add(new TextBlock
+            Text = "点一个颜色", Margin = new Thickness(0, 0, 0, 10),
+            FontSize = 14,
+        });
+        // 调色盘: 12 色相 x 5 明度 + 灰阶行
+        for (int row = 0; row < 6; row++)
+        {
+            var line = new StackPanel
             {
-                Text = labels[k], Width = 24,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-            sliders[k] = new Slider
-            {
-                Minimum = 0, Maximum = 255, Value = init[k],
-                VerticalAlignment = VerticalAlignment.Center,
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(0, 0, 0, 4),
             };
-            sliders[k].ValueChanged += (_, _) =>
-                preview.Background = new SolidColorBrush(Color.FromRgb(
-                    (byte)sliders[0].Value, (byte)sliders[1].Value,
-                    (byte)sliders[2].Value));
-            row.Children.Add(sliders[k]);
-            stack.Children.Add(row);
+            for (int col = 0; col < 12; col++)
+            {
+                Color c;
+                if (row == 5)
+                {
+                    byte g = (byte)(col * 255 / 11);
+                    c = Color.FromRgb(g, g, g);
+                }
+                else c = HsvToColor(col * 30.0, 0.85, 1.0 - row * 0.16);
+                var sw = new Button
+                {
+                    Width = 26, Height = 26, Margin = new Thickness(0, 0, 3, 0),
+                    Background = new SolidColorBrush(c),
+                    BorderThickness = new Thickness(0),
+                };
+                var picked = c;
+                sw.Click += (_, _) =>
+                {
+                    _customColor = picked; _gradient = null;
+                    SetLines(_lastCur, _lastNext, _lastTop);
+                    win.Close();
+                };
+                line.Children.Add(sw);
+            }
+            stack.Children.Add(line);
         }
-        var ok = new Button
-        {
-            Content = "确定", Padding = new Thickness(24, 6, 24, 6),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 12, 0, 0),
-        };
-        ok.Click += (_, _) =>
-        {
-            _customColor = Color.FromRgb((byte)sliders[0].Value,
-                (byte)sliders[1].Value, (byte)sliders[2].Value);
-            SetLines(_lastCur, _lastNext, _lastTop);
-            win.Close();
-        };
-        stack.Children.Add(ok);
         win.Content = stack;
         win.ShowDialog();
+    }
+
+    static Color HsvToColor(double h, double sat, double val)
+    {
+        double c = val * sat, x = c * (1 - Math.Abs(h / 60 % 2 - 1)), m = val - c;
+        (double r, double g, double b) = h switch
+        {
+            < 60 => (c, x, 0.0), < 120 => (x, c, 0.0), < 180 => (0.0, c, x),
+            < 240 => (0.0, x, c), < 300 => (x, 0.0, c), _ => (c, 0.0, x),
+        };
+        return Color.FromRgb((byte)((r + m) * 255), (byte)((g + m) * 255),
+            (byte)((b + m) * 255));
     }
 
     public void SetLines(string cur, string next, bool curIsTop)
     {
         _lastCur = cur; _lastNext = next; _lastTop = curIsTop;
-        var bright = new SolidColorBrush(_customColor ?? Palette[_colorIdx]);
+        Brush bright = _gradient.HasValue
+            ? new LinearGradientBrush(_gradient.Value.Item1,
+                _gradient.Value.Item2, new Point(0, 0), new Point(1, 0))
+            : new SolidColorBrush(_customColor ?? Palette[_colorIdx]);
         var dim = new SolidColorBrush(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF));
         if (curIsTop)
         {
