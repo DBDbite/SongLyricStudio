@@ -118,6 +118,12 @@ public class PlayerPage : UserControl
     WebView2 _mvWeb;
     List<MvCandidate> _mvCandidates = new();
     MvCandidate _mvCurrent;
+    readonly ProgressBar _mvProgress = new()
+    {
+        Minimum = 0, Maximum = 100, Value = 0,
+        Visibility = Visibility.Collapsed,
+        Margin = new Thickness(16, 0, 16, 10),
+    };
     readonly Border _playlistBorder = new()
     {
         CornerRadius = new CornerRadius(18), ClipToBounds = true,
@@ -545,11 +551,14 @@ public class PlayerPage : UserControl
 
         var grid = new Grid();
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition
             { Height = new GridLength(1, GridUnitType.Star) });
         Grid.SetRow(header, 0);
-        Grid.SetRow(body, 1);
+        Grid.SetRow(_mvProgress, 1);
+        Grid.SetRow(body, 2);
         grid.Children.Add(header);
+        grid.Children.Add(_mvProgress);
         grid.Children.Add(body);
         _mvBorder.Child = grid;
     }
@@ -587,7 +596,7 @@ public class PlayerPage : UserControl
                 ToolTip = new TextBlock
                 {
                     Text = "下载这个 MV",
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xF2, 0xE8, 0xDC)),
                 },
             };
             var cand = c;
@@ -698,15 +707,18 @@ public class PlayerPage : UserControl
         else
         {
             psi.FileName = Path.Combine(tools, "ytdlp", "yt-dlp.exe");
-            psi.ArgumentList.Add("-f"); psi.ArgumentList.Add("bv*+ba/b");
+            psi.ArgumentList.Add("-f"); psi.ArgumentList.Add("bv*[height<=1080]+ba/b[height<=1080]/b");
             psi.ArgumentList.Add("--merge-output-format"); psi.ArgumentList.Add("mp4");
             psi.ArgumentList.Add("--ffmpeg-location");
             psi.ArgumentList.Add(Path.Combine(tools, "ffmpeg"));
             psi.ArgumentList.Add("--no-playlist");
+            psi.ArgumentList.Add("-N"); psi.ArgumentList.Add("8");
             psi.ArgumentList.Add("-o"); psi.ArgumentList.Add(outFile);
             psi.ArgumentList.Add(c.PageUrl);
         }
         _mvStatus.Text = $"正在下载 MV… {c.Title}";
+        _mvProgress.Value = 0;
+        _mvProgress.Visibility = Visibility.Visible;
         try
         {
             using var proc = System.Diagnostics.Process.Start(psi);
@@ -717,10 +729,15 @@ public class PlayerPage : UserControl
                 var m = System.Text.RegularExpressions.Regex.Match(
                     line, @"(\d+\.\d+)%");
                 if (m.Success)
+                {
                     _mvStatus.Text = $"正在下载 MV… {m.Groups[1].Value}%";
+                    if (double.TryParse(m.Groups[1].Value, out double pct))
+                        _mvProgress.Value = pct;
+                }
             }
             await proc.WaitForExitAsync();
             string err = await errTask;
+            _mvProgress.Visibility = Visibility.Collapsed;
             if (proc.ExitCode == 0 && File.Exists(outFile))
                 _mvStatus.Text = "MV 下载好了：" + outFile;
             else
@@ -1482,11 +1499,7 @@ public class DesktopLyricWindow : Window
         _lockBtn.Click += (_, _) => SetLocked(true);
         _colorBtn.Click += (_, _) =>
         {
-            var menu = new ContextMenu
-            {
-                Background = Brushes.White,
-                Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
-            };
+            var menu = new ContextMenu();
             string[] names = { "黄", "青", "绿", "粉", "橙", "白" };
             for (int k = 0; k < Palette.Length; k++)
             {
@@ -1496,7 +1509,7 @@ public class DesktopLyricWindow : Window
                     Header = new TextBlock
                     {
                         Text = names[k], FontSize = 14,
-                        Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                        Foreground = new SolidColorBrush(Color.FromRgb(0xF2, 0xE8, 0xDC)),
                     },
                     Icon = new Border
                     {
@@ -1526,7 +1539,7 @@ public class DesktopLyricWindow : Window
                     Header = new TextBlock
                     {
                         Text = gname, FontSize = 14,
-                        Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                        Foreground = new SolidColorBrush(Color.FromRgb(0xF2, 0xE8, 0xDC)),
                     },
                 };
                 gitem.Click += (_, _) =>
@@ -1542,7 +1555,7 @@ public class DesktopLyricWindow : Window
                 Header = new TextBlock
                 {
                     Text = "另一行颜色", FontSize = 14,
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xF2, 0xE8, 0xDC)),
                 },
             };
             for (int k = 0; k < Palette.Length; k++)
@@ -1553,7 +1566,7 @@ public class DesktopLyricWindow : Window
                     Header = new TextBlock
                     {
                         Text = names[k], FontSize = 14,
-                        Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                        Foreground = new SolidColorBrush(Color.FromRgb(0xF2, 0xE8, 0xDC)),
                     },
                     Icon = new Border
                     {
@@ -1573,7 +1586,7 @@ public class DesktopLyricWindow : Window
                 Header = new TextBlock
                 {
                     Text = "自选调色盘…", FontSize = 14,
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xF2, 0xE8, 0xDC)),
                 },
             };
             dimCustom.Click += (_, _) => PickCustomColor(dim: true);
@@ -1585,7 +1598,7 @@ public class DesktopLyricWindow : Window
                 Header = new TextBlock
                 {
                     Text = "自选调色盘…", FontSize = 14,
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xF2, 0xE8, 0xDC)),
                 },
             };
             custom.Click += (_, _) => PickCustomColor();
@@ -1643,7 +1656,7 @@ public class DesktopLyricWindow : Window
         {
             Text = "点一个颜色", Margin = new Thickness(0, 0, 0, 10),
             FontSize = 14,
-            Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+            Foreground = new SolidColorBrush(Color.FromRgb(0xF2, 0xE8, 0xDC)),
         });
         // 调色盘: 12 色相 x 5 明度 + 灰阶行
         for (int row = 0; row < 6; row++)
