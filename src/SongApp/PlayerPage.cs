@@ -117,6 +117,7 @@ public class PlayerPage : UserControl
     readonly TextBlock _mvStatus = new() { TextWrapping = TextWrapping.Wrap };
     WebView2 _mvWeb;
     List<MvCandidate> _mvCandidates = new();
+    MvCandidate _mvCurrent;
     readonly Border _playlistBorder = new()
     {
         CornerRadius = new CornerRadius(18), ClipToBounds = true,
@@ -519,6 +520,16 @@ public class PlayerPage : UserControl
         close.Click += (_, _) => CloseMv();
         DockPanel.SetDock(close, Dock.Right);
         header.Children.Add(close);
+        var dl = new Button
+        {
+            Content = "⬇ 下载MV", Padding = new Thickness(14, 6, 14, 6),
+            Margin = new Thickness(0, 0, 8, 0),
+            Style = (Style)FindResource("GhostButton"),
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        dl.Click += (_, _) => DownloadMv();
+        DockPanel.SetDock(dl, Dock.Right);
+        header.Children.Add(dl);
         header.Children.Add(_mvStatus);
 
         var body = new Grid();
@@ -577,6 +588,7 @@ public class PlayerPage : UserControl
 
     async void PlayMv(MvCandidate c)
     {
+        _mvCurrent = c;
         try
         {
             await _mvWeb.EnsureCoreWebView2Async();
@@ -614,6 +626,81 @@ public class PlayerPage : UserControl
                     { FileName = c.PageUrl, UseShellExecute = true });
             }
             catch { }
+        }
+    }
+
+    async void DownloadMv()
+    {
+        var c = _mvCurrent;
+        if (c == null) { _mvStatus.Text = "先选一个 MV 再下载"; return; }
+        if (c.Source.Contains("Apple"))
+        {
+            _mvStatus.Text = "Apple 官方 MV 有版权保护下不了，换 B站/YouTube/网易云的下";
+            return;
+        }
+        string safe = string.Join("_", (c.Title ?? "MV").Split(
+            Path.GetInvalidFileNameChars()));
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = safe + ".mp4",
+            Filter = "MP4 视频|*.mp4",
+            InitialDirectory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "Downloads"),
+        };
+        if (dlg.ShowDialog() != true) return;
+        string outFile = dlg.FileName;
+        string tools = Path.Combine(AppContext.BaseDirectory, "tools");
+        bool direct = c.EmbedUrl.Contains(".mp4");
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        if (direct)
+        {
+            psi.FileName = Path.Combine(tools, "curl", "curl.exe");
+            psi.ArgumentList.Add("--cacert");
+            psi.ArgumentList.Add(Path.Combine(tools, "curl", "curl-ca-bundle.crt"));
+            psi.ArgumentList.Add("-L");
+            psi.ArgumentList.Add("-o"); psi.ArgumentList.Add(outFile);
+            psi.ArgumentList.Add(c.EmbedUrl);
+        }
+        else
+        {
+            psi.FileName = Path.Combine(tools, "ytdlp", "yt-dlp.exe");
+            psi.ArgumentList.Add("-f"); psi.ArgumentList.Add("bv*+ba/b");
+            psi.ArgumentList.Add("--merge-output-format"); psi.ArgumentList.Add("mp4");
+            psi.ArgumentList.Add("--ffmpeg-location");
+            psi.ArgumentList.Add(Path.Combine(tools, "ffmpeg"));
+            psi.ArgumentList.Add("--no-playlist");
+            psi.ArgumentList.Add("-o"); psi.ArgumentList.Add(outFile);
+            psi.ArgumentList.Add(c.PageUrl);
+        }
+        _mvStatus.Text = $"正在下载 MV… {c.Title}";
+        try
+        {
+            using var proc = System.Diagnostics.Process.Start(psi);
+            var errTask = proc.StandardError.ReadToEndAsync();
+            string line;
+            while ((line = await proc.StandardOutput.ReadLineAsync()) != null)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(
+                    line, @"(\d+\.\d+)%");
+                if (m.Success)
+                    _mvStatus.Text = $"正在下载 MV… {m.Groups[1].Value}%";
+            }
+            await proc.WaitForExitAsync();
+            string err = await errTask;
+            if (proc.ExitCode == 0 && File.Exists(outFile))
+                _mvStatus.Text = "MV 下载好了：" + outFile;
+            else
+                _mvStatus.Text = "MV 下载失败：" +
+                    (err.Length > 200 ? err[^200..] : err);
+        }
+        catch (Exception ex)
+        {
+            _mvStatus.Text = "MV 下载失败：" + ex.Message;
         }
     }
 
