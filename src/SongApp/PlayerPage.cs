@@ -1285,17 +1285,18 @@ public class DesktopLyricWindow : Window
         Colors.White,
     };
     int _colorIdx;
+    Color? _customColor;
     string _lastCur, _lastNext;
     bool _lastTop = true;
-    StackPanel _topBar;
+    Border _topBar;
     public bool Locked { get; private set; }
 
     static Button MakeTopBtn(string text) => new()
     {
         Content = text, Width = 26, Height = 26,
-        Background = new SolidColorBrush(Color.FromArgb(0x66, 0x00, 0x00, 0x00)),
+        Background = Brushes.Transparent,
         Foreground = Brushes.White, BorderThickness = new Thickness(0),
-        FontSize = 12, Margin = new Thickness(4, 0, 0, 0),
+        FontSize = 12, Margin = new Thickness(1, 0, 1, 0),
     };
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -1343,19 +1344,51 @@ public class DesktopLyricWindow : Window
         _lockBtn.Click += (_, _) => SetLocked(true);
         _colorBtn.Click += (_, _) =>
         {
-            _colorIdx = (_colorIdx + 1) % Palette.Length;
-            SetLines(_lastCur, _lastNext, _lastTop);
+            var menu = new ContextMenu();
+            string[] names = { "黄", "青", "绿", "粉", "橙", "白" };
+            for (int k = 0; k < Palette.Length; k++)
+            {
+                int idx = k;
+                var item = new MenuItem
+                {
+                    Header = names[k],
+                    Icon = new Border
+                    {
+                        Width = 14, Height = 14, CornerRadius = new CornerRadius(3),
+                        Background = new SolidColorBrush(Palette[k]),
+                    },
+                };
+                item.Click += (_, _) =>
+                {
+                    _colorIdx = idx; _customColor = null;
+                    SetLines(_lastCur, _lastNext, _lastTop);
+                };
+                menu.Items.Add(item);
+            }
+            menu.Items.Add(new Separator());
+            var custom = new MenuItem { Header = "自选颜色…" };
+            custom.Click += (_, _) => PickCustomColor();
+            menu.Items.Add(custom);
+            menu.PlacementTarget = _colorBtn;
+            menu.IsOpen = true;
         };
         var topBar = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Top,
         };
         topBar.Children.Add(_colorBtn);
         topBar.Children.Add(_lockBtn);
         topBar.Children.Add(_closeBtn);
-        _topBar = topBar;
+        // 几个按钮和 ✕ 做成一组: 统一圆角底
+        _topBar = new Border
+        {
+            Child = topBar,
+            CornerRadius = new CornerRadius(14),
+            Background = new SolidColorBrush(Color.FromArgb(0x99, 0x1A, 0x14, 0x10)),
+            Padding = new Thickness(3),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+        };
 
         var stack = new StackPanel
         {
@@ -1376,10 +1409,68 @@ public class DesktopLyricWindow : Window
         };
     }
 
+    void PickCustomColor()
+    {
+        var start = _customColor ?? Palette[_colorIdx];
+        var win = new Window
+        {
+            Title = "自选歌词颜色", Width = 320, Height = 230,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            Topmost = true, ResizeMode = ResizeMode.NoResize,
+        };
+        var preview = new Border
+        {
+            Height = 44, CornerRadius = new CornerRadius(8),
+            Background = new SolidColorBrush(start),
+            Margin = new Thickness(0, 0, 0, 12),
+        };
+        var sliders = new Slider[3];
+        var stack = new StackPanel { Margin = new Thickness(16) };
+        stack.Children.Add(preview);
+        string[] labels = { "红", "绿", "蓝" };
+        byte[] init = { start.R, start.G, start.B };
+        for (int k = 0; k < 3; k++)
+        {
+            var row = new DockPanel();
+            row.Children.Add(new TextBlock
+            {
+                Text = labels[k], Width = 24,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            sliders[k] = new Slider
+            {
+                Minimum = 0, Maximum = 255, Value = init[k],
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            sliders[k].ValueChanged += (_, _) =>
+                preview.Background = new SolidColorBrush(Color.FromRgb(
+                    (byte)sliders[0].Value, (byte)sliders[1].Value,
+                    (byte)sliders[2].Value));
+            row.Children.Add(sliders[k]);
+            stack.Children.Add(row);
+        }
+        var ok = new Button
+        {
+            Content = "确定", Padding = new Thickness(24, 6, 24, 6),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 12, 0, 0),
+        };
+        ok.Click += (_, _) =>
+        {
+            _customColor = Color.FromRgb((byte)sliders[0].Value,
+                (byte)sliders[1].Value, (byte)sliders[2].Value);
+            SetLines(_lastCur, _lastNext, _lastTop);
+            win.Close();
+        };
+        stack.Children.Add(ok);
+        win.Content = stack;
+        win.ShowDialog();
+    }
+
     public void SetLines(string cur, string next, bool curIsTop)
     {
         _lastCur = cur; _lastNext = next; _lastTop = curIsTop;
-        var bright = new SolidColorBrush(Palette[_colorIdx]);
+        var bright = new SolidColorBrush(_customColor ?? Palette[_colorIdx]);
         var dim = new SolidColorBrush(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF));
         if (curIsTop)
         {
