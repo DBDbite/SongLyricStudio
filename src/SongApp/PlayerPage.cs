@@ -543,13 +543,35 @@ public class PlayerPage : UserControl
         body.Children.Add(_mvWeb);
         body.Children.Add(_mvList);
 
+        // 贴链接下载原片: B站/YouTube/抖音/网易云等链接丢进来 yt-dlp 下
+        var linkRow = new DockPanel { Margin = new Thickness(16, 0, 16, 8) };
+        var linkDl = new Button
+        {
+            Content = "⬇ 解析下载", Padding = new Thickness(14, 6, 14, 6),
+            Margin = new Thickness(8, 0, 0, 0),
+            Style = (Style)FindResource("GhostButton"),
+        };
+        var linkBox = new TextBox
+        {
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(8, 5, 8, 5),
+            ToolTip = "把 B站/YouTube/抖音/网易云等视频链接粘进来，下载无水印原片",
+        };
+        linkDl.Click += (_, _) => DownloadLink(linkBox.Text?.Trim());
+        DockPanel.SetDock(linkDl, Dock.Right);
+        linkRow.Children.Add(linkDl);
+        linkRow.Children.Add(linkBox);
+
         var grid = new Grid();
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition
             { Height = new GridLength(1, GridUnitType.Star) });
         Grid.SetRow(header, 0);
-        Grid.SetRow(body, 1);
+        Grid.SetRow(linkRow, 1);
+        Grid.SetRow(body, 2);
         grid.Children.Add(header);
+        grid.Children.Add(linkRow);
         grid.Children.Add(body);
         _mvBorder.Child = grid;
     }
@@ -702,6 +724,59 @@ public class PlayerPage : UserControl
         {
             _mvStatus.Text = "MV 下载失败：" + ex.Message;
         }
+    }
+
+    async void DownloadLink(string url)
+    {
+        if (string.IsNullOrEmpty(url) || !url.StartsWith("http"))
+        {
+            _mvStatus.Text = "先把视频链接粘到输入框里再点解析下载";
+            return;
+        }
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            FileName = "视频原片.mp4",
+            Filter = "MP4 视频|*.mp4",
+            InitialDirectory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "Downloads"),
+        };
+        if (dlg.ShowDialog() != true) return;
+        string tools = Path.Combine(AppContext.BaseDirectory, "tools");
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = Path.Combine(tools, "ytdlp", "yt-dlp.exe"),
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+        };
+        psi.ArgumentList.Add("-f"); psi.ArgumentList.Add("bv*+ba/b");
+        psi.ArgumentList.Add("--merge-output-format"); psi.ArgumentList.Add("mp4");
+        psi.ArgumentList.Add("--ffmpeg-location");
+        psi.ArgumentList.Add(Path.Combine(tools, "ffmpeg"));
+        psi.ArgumentList.Add("--no-playlist");
+        psi.ArgumentList.Add("-o"); psi.ArgumentList.Add(dlg.FileName);
+        psi.ArgumentList.Add(url);
+        _mvStatus.Text = "正在解析下载原片…";
+        try
+        {
+            using var proc = System.Diagnostics.Process.Start(psi);
+            var errTask = proc.StandardError.ReadToEndAsync();
+            string line;
+            while ((line = await proc.StandardOutput.ReadLineAsync()) != null)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(
+                    line, @"(\d+\.\d+)%");
+                if (m.Success)
+                    _mvStatus.Text = $"正在下载原片… {m.Groups[1].Value}%";
+            }
+            await proc.WaitForExitAsync();
+            string err = await errTask;
+            _mvStatus.Text = proc.ExitCode == 0 && File.Exists(dlg.FileName)
+                ? "原片下载好了：" + dlg.FileName
+                : "下载失败（这个站可能不支持或要登录）：" +
+                  (err.Length > 200 ? err[^200..] : err);
+        }
+        catch (Exception ex) { _mvStatus.Text = "下载失败：" + ex.Message; }
     }
 
     void CloseMv()
