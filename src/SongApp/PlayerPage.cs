@@ -584,13 +584,12 @@ public class PlayerPage : UserControl
                 Margin = new Thickness(8, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Style = (Style)FindResource("GhostButton"),
-                ToolTip = "复制链接并下载这个 MV",
+                ToolTip = "下载这个 MV",
             };
             var cand = c;
             dlBtn.Click += (_, e) =>
             {
                 e.Handled = true;
-                try { Clipboard.SetText(cand.PageUrl); } catch { }
                 _mvCurrent = cand;
                 DownloadMv();
             };
