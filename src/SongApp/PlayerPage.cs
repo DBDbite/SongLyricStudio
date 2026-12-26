@@ -496,13 +496,13 @@ public class PlayerPage : UserControl
         // 封面边长随窗口走, 不固定死
         double cover = mode switch
         {
-            2 => Math.Clamp(Math.Min(300, h * 0.52), 190, 300),
-            1 => Math.Clamp(Math.Min(262, h * 0.55), 170, 262),
+            2 => M.Clamp(Math.Min(300, h * 0.52), 190, 300),
+            1 => M.Clamp(Math.Min(262, h * 0.55), 170, 262),
             _ => 104,
         };
         _coverBorder.Width = cover;
         _coverBorder.Height = cover;
-        _playlistBorder.Width = Math.Clamp(w * 0.32, 280, 360);
+        _playlistBorder.Width = M.Clamp(w * 0.32, 280, 360);
         ScheduleRenderLyrics();
     }
 
@@ -677,6 +677,10 @@ public class PlayerPage : UserControl
         }
     }
 
+    static string Q(string a) =>
+        a.IndexOfAny(new[] { ' ', '"' }) >= 0
+            ? "\"" + a.Replace("\"", "\\\"") + "\"" : a;
+
     async void DownloadMv()
     {
         var c = _mvCurrent;
@@ -708,23 +712,23 @@ public class PlayerPage : UserControl
         if (direct)
         {
             psi.FileName = Path.Combine(tools, "curl", "curl.exe");
-            psi.ArgumentList.Add("--cacert");
-            psi.ArgumentList.Add(Path.Combine(tools, "curl", "curl-ca-bundle.crt"));
-            psi.ArgumentList.Add("-L");
-            psi.ArgumentList.Add("-o"); psi.ArgumentList.Add(outFile);
-            psi.ArgumentList.Add(c.EmbedUrl);
+            psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q("--cacert");
+            psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q(Path.Combine(tools, "curl", "curl-ca-bundle.crt"));
+            psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q("-L");
+            psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q("-o"); psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q(outFile);
+            psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q(c.EmbedUrl);
         }
         else
         {
             psi.FileName = Path.Combine(tools, "ytdlp", "yt-dlp.exe");
-            psi.ArgumentList.Add("-f"); psi.ArgumentList.Add("bv*[height<=1080]+ba/b[height<=1080]/b");
-            psi.ArgumentList.Add("--merge-output-format"); psi.ArgumentList.Add("mp4");
-            psi.ArgumentList.Add("--ffmpeg-location");
-            psi.ArgumentList.Add(Path.Combine(tools, "ffmpeg"));
-            psi.ArgumentList.Add("--no-playlist");
-            psi.ArgumentList.Add("-N"); psi.ArgumentList.Add("8");
-            psi.ArgumentList.Add("-o"); psi.ArgumentList.Add(outFile);
-            psi.ArgumentList.Add(c.PageUrl);
+            psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q("-f"); psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q("bv*[height<=1080]+ba/b[height<=1080]/b");
+            psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q("--merge-output-format"); psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q("mp4");
+            psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q("--ffmpeg-location");
+            psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q(Path.Combine(tools, "ffmpeg"));
+            psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q("--no-playlist");
+            psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q("-N"); psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q("8");
+            psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q("-o"); psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q(outFile);
+            psi.Arguments += (psi.Arguments.Length > 0 ? " " : "") + Q(c.PageUrl);
         }
         _mvStatus.Text = $"正在下载 MV… {c.Title}";
         _mvProgress.Value = 0;
@@ -749,7 +753,7 @@ public class PlayerPage : UserControl
                         _mvProgress.Value = pct;
                 }
             }
-            await proc.WaitForExitAsync();
+            await Task.Run(() => proc.WaitForExit());
             string err = await errTask;
             _mvProgress.Visibility = Visibility.Collapsed;
             _mvCancelBtn.Visibility = Visibility.Collapsed;
@@ -779,11 +783,26 @@ public class PlayerPage : UserControl
         }
     }
 
+    static void KillTree(System.Diagnostics.Process proc)
+    {
+        if (proc == null) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "taskkill",
+                Arguments = $"/PID {proc.Id} /T /F",
+                UseShellExecute = false, CreateNoWindow = true,
+            })?.WaitForExit(3000);
+        }
+        catch { try { proc.Kill(); } catch { } }
+    }
+
     void CancelMvDownload(bool silent = false)
     {
         if (_mvDlProc == null) return;
         _mvDlCancelled = true;
-        try { _mvDlProc.Kill(entireProcessTree: true); } catch { }
+        KillTree(_mvDlProc);
         if (!silent) _mvStatus.Text = "正在取消下载…";
     }
 
@@ -937,7 +956,7 @@ public class PlayerPage : UserControl
 
     // ---------- 歌词排版 (整行高亮, 0.45s 过渡起句时启动、零提前, 与 MP4 同节奏) ----------
     const double Trans = 0.45, Lead = 0.0;
-    static double LyricSpacing(double canvasH) => Math.Clamp(canvasH / 11.0, 44, 76);
+    static double LyricSpacing(double canvasH) => M.Clamp(canvasH / 11.0, 44, 76);
         // 梯形速度曲线: 峰值速度1.22/T（smoothstep为1.5/T），换行帧间变化更小
     static double Ease(double p)
     {
@@ -955,7 +974,7 @@ public class PlayerPage : UserControl
         // 行切换过渡起句时才启动、共0.45s，零提前；
         // 前奏/间奏标记从起句开始0.30s淡出
         double MarkerAlpha(int idx) =>
-            Math.Clamp(1.0 - (t - _lyric.Times[idx]) / 0.30, 0, 1);
+            M.Clamp(1.0 - (t - _lyric.Times[idx]) / 0.30, 0, 1);
         (double, Dictionary<int, double>, string, double) Transition(int idx)
         {
             double p = Ease((t - (_lyric.Times[idx] - Lead)) / Trans);
@@ -1002,7 +1021,7 @@ public class PlayerPage : UserControl
         var (curOffset, hl, marker, ma) = LyricStateAt(t);
         double offset = DisplayOffset(curOffset);
         double spacing = LyricSpacing(ch);
-        double curSize = Math.Clamp(spacing * 0.34, 18, 26);
+        double curSize = M.Clamp(spacing * 0.34, 18, 26);
         if (Math.Abs(curSize - _lastCurSize) > 0.5)
         {
             _lastCurSize = curSize;
@@ -1035,8 +1054,8 @@ public class PlayerPage : UserControl
             double dist = Math.Abs(i - offset);
             double y = ch / 2 + (i - offset) * spacing;
             double wgt = hl.TryGetValue(i, out var w) ? w : 0;
-            double dimOpacity = Math.Clamp(0.62 - 0.11 * dist, 0.14, 0.62);
-            double edge = Math.Clamp((ch / 2 + spacing * 0.4 - Math.Abs(y - ch / 2)) / spacing, 0, 1);
+            double dimOpacity = M.Clamp(0.62 - 0.11 * dist, 0.14, 0.62);
+            double edge = M.Clamp((ch / 2 + spacing * 0.4 - Math.Abs(y - ch / 2)) / spacing, 0, 1);
             tb.Opacity = (dimOpacity + (1 - dimOpacity) * wgt) * edge;
             // 当前行与上下行同字号同字重、只变亮度，字形不变才不闪
             if (tb.FontWeight != FontWeights.Bold) tb.FontWeight = FontWeights.Bold;
@@ -1076,7 +1095,7 @@ public class PlayerPage : UserControl
         }
         _returning = false;
         // 滚轮向下看后面的歌词, 一格约 2.5 行; 触控板小增量按比例累积
-        _browseCenter = Math.Clamp(
+        _browseCenter = M.Clamp(
             _browseCenter - e.Delta / 120.0 * 2.5, 0, _lyric.Lines.Count - 1);
         _lastWheelAt = DateTime.Now;
         _timer.Start();
@@ -1114,7 +1133,7 @@ public class PlayerPage : UserControl
         if (_lyric == null || !_ready) return;
         _browseActive = false;
         _returning = false;
-        line = Math.Clamp(line, 0, _lyric.Times.Count - 1);
+        line = M.Clamp(line, 0, _lyric.Times.Count - 1);
         _player.Position = TimeSpan.FromSeconds(Math.Max(0, _lyric.Times[line] - 0.05));
         if (!_playing) TogglePlay();
         RenderLyrics(_player.Position.TotalSeconds, force: true);
@@ -1354,8 +1373,9 @@ public class PlayerPage : UserControl
         string file, Action<string> status)
     {
         var fi = new FileInfo(file);
-        string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-            $"{AlignVersion}|{Path.GetFullPath(file)}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}")))[..16];
+        string key = BitConverter.ToString(SHA256.Create().ComputeHash(
+            Encoding.UTF8.GetBytes(
+            $"{AlignVersion}|{Path.GetFullPath(file)}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}"))).Replace("-", "").Substring(0, 16);
         Directory.CreateDirectory(CacheDir);
         string cachePath = Path.Combine(CacheDir, key + ".json");
         if (File.Exists(cachePath))
@@ -1441,7 +1461,8 @@ public class PlayerPage : UserControl
             File.WriteAllText(tmp, JsonSerializer.Serialize(new CacheEntry(
                 lyric.Lines, lyric.Times, lyric.CharTimes, Path.GetFileName(cover),
                 title, artist, album, info.Duration)));
-            File.Move(tmp, cachePath, true);
+            if (File.Exists(cachePath)) File.Delete(cachePath);
+            File.Move(tmp, cachePath);
         }
         catch { }
         return (lyric, cover, title, artist, album, info.Duration);
@@ -1539,8 +1560,8 @@ public class DesktopLyricWindow : Window
                     double.TryParse(parts[0], out double lx) &&
                     double.TryParse(parts[1], out double ty))
                 {
-                    Left = Math.Clamp(lx, area.Left, area.Right - 80);
-                    Top = Math.Clamp(ty, area.Top, area.Bottom - 40);
+                    Left = M.Clamp(lx, area.Left, area.Right - 80);
+                    Top = M.Clamp(ty, area.Top, area.Bottom - 40);
                 }
             }
         }

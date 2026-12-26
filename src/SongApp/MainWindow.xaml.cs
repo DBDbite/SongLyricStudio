@@ -173,14 +173,14 @@ public partial class MainWindow : Window
 
     void OnPickOutMp3(object sender, RoutedEventArgs e)
     {
-        var dlg = new OpenFolderDialog();
-        if (dlg.ShowDialog() == true) { OutMp3Box.Text = dlg.FolderName; SaveSettings(); }
+        var dlg = new System.Windows.Forms.FolderBrowserDialog();
+        if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK) { OutMp3Box.Text = dlg.SelectedPath; SaveSettings(); }
     }
 
     void OnPickOutMp4(object sender, RoutedEventArgs e)
     {
-        var dlg = new OpenFolderDialog();
-        if (dlg.ShowDialog() == true) { OutMp4Box.Text = dlg.FolderName; SaveSettings(); }
+        var dlg = new System.Windows.Forms.FolderBrowserDialog();
+        if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK) { OutMp4Box.Text = dlg.SelectedPath; SaveSettings(); }
     }
 
     void OnOpenOut(object sender, RoutedEventArgs e)

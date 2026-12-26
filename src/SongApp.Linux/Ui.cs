@@ -197,7 +197,7 @@ public sealed class MainWindow : Window
         header.Children.Add(titleStack);
         var badge = new TextBlock
         {
-            Text = "v1.1.13 · Linux", FontSize = 12, Foreground = Brush(Muted),
+            Text = "v1.2.0 · Linux", FontSize = 12, Foreground = Brush(Muted),
             VerticalAlignment = VerticalAlignment.Center
         };
         Grid.SetColumn(badge, 1);
@@ -557,7 +557,7 @@ public sealed class MainWindow : Window
         {
             _statusText.Text = $"{stage} {p:P0}";
             double w = _progressTrack.Bounds.Width;
-            if (w > 0) _progressBar.Width = Math.Clamp(p, 0, 1) * w;
+            if (w > 0) _progressBar.Width = M.Clamp(p, 0, 1) * w;
         });
     }
 

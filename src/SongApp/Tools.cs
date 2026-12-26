@@ -63,7 +63,7 @@ public static class Tools
         string outText = p.StandardOutput.ReadToEnd();
         if (timeoutMs > 0)
         {
-            if (!p.WaitForExit(timeoutMs)) { try { p.Kill(true); } catch { } }
+            if (!p.WaitForExit(timeoutMs)) { try { p.Kill(); } catch { } }
         }
         else p.WaitForExit();
         return (p.ExitCode, outText, err.ToString());

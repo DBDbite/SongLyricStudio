@@ -522,8 +522,8 @@ public static class Lyrics
         var body = new byte[data.Length - 4];
         for (int i = 0; i < body.Length; i++)
             body[i] = (byte)(data[i + 4] ^ key[i % key.Length]);
-        using var ms = new MemoryStream(body);
-        using var zs = new System.IO.Compression.ZLibStream(ms,
+        using var ms = new MemoryStream(body, 2, body.Length - 2);
+        using var zs = new System.IO.Compression.DeflateStream(ms,
             System.IO.Compression.CompressionMode.Decompress);
         using var sr = new StreamReader(zs, System.Text.Encoding.UTF8);
         return sr.ReadToEnd();
@@ -762,7 +762,8 @@ public static class Lyrics
             if (p.ExitCode == 0 && File.Exists(part) &&
                 new FileInfo(part).Length > minSize)
             {
-                File.Move(part, path, true);
+                if (File.Exists(path)) File.Delete(path);
+                File.Move(part, path);
                 log("模型下载完成");
                 return true;
             }
@@ -787,7 +788,7 @@ public static class Lyrics
                 $"-y -v error -i {Tools.Quote(audioPath)} -vn -ac 1 -ar 16000 {Tools.Quote(wav)}");
             if (rc != 0) throw new Exception("转 16k wav 失败: " + err);
             string outBase = Path.Combine(tmpDir, "whisper");
-            int threads = Math.Clamp(Environment.ProcessorCount, 2, 16);
+            int threads = M.Clamp(Environment.ProcessorCount, 2, 16);
             log($"Whisper 对齐中 ({modelName} 模型, {threads} 线程)…");
             var sw = System.Diagnostics.Stopwatch.StartNew();
             // whisper.cpp 在含中文的绝对路径下加载模型会崩 (0xC0000409),

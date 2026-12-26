@@ -133,7 +133,7 @@ public static class Pipeline
         string mp4 = Path.Combine(outMp4, baseName + "-同步歌词.mp4");
         bool ok = false;
         // Linux 无 NVENC,直接走 libx264,不先试一遍浪费时间
-        foreach (bool useNvenc in OperatingSystem.IsWindows()
+        foreach (bool useNvenc in System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows)
                      ? new[] { true, false } : new[] { false })
         {
             try
@@ -548,7 +548,7 @@ public static class Cli
                     code = 1;
                 }
             });
-            if (OperatingSystem.IsWindows())
+            if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows))
                 thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
             thread.Join();

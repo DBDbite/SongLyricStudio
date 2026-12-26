@@ -202,7 +202,7 @@ public class Renderer
         // 行切换过渡起句时才启动、共0.45s，零提前：模型对齐到哪，
         // 歌词从哪开始动；前奏/间奏标记从起句开始0.30s淡出
         double MarkerAlpha(int idx) =>
-            Math.Clamp(1.0 - (t - _times[idx]) / 0.30, 0, 1);
+            M.Clamp(1.0 - (t - _times[idx]) / 0.30, 0, 1);
         (double, Dictionary<int, double>, string, double, int, double, bool) Transition(int idx)
         {
             double p = Ease((t - (_times[idx] - Lead)) / Trans);
@@ -306,7 +306,7 @@ public class Renderer
             for (int x = 0; x < dw; x++)
             {
                 double p = 1.0 / (1.0 + Math.Exp(
-                    -Math.Clamp((sweepX - soft / 2 - x) / (soft / 4.0), -30, 30)));
+                    -M.Clamp((sweepX - soft / 2 - x) / (soft / 4.0), -30, 30)));
                 colGray[x] = (float)((105.0 + (255.0 - 105.0) * p) * (gray / 255.0));
             }
         }
@@ -317,16 +317,16 @@ public class Renderer
             int yy = y0 + row;
             if (yy < 0 || yy >= H) return;
             double sy = (row + 0.5) / scale - 0.5;
-            int yA = Math.Clamp((int)Math.Floor(sy), 0, sp.Height - 1);
+            int yA = M.Clamp((int)Math.Floor(sy), 0, sp.Height - 1);
             int yB = Math.Min(yA + 1, sp.Height - 1);
-            double fy = Math.Clamp(sy - yA, 0, 1);
+            double fy = M.Clamp(sy - yA, 0, 1);
             int dstBase = yy * W * 4;
             for (int x = 0; x < dw; x++)
             {
                 double sx = (x + 0.5) / scale - 0.5;
-                int xA = Math.Clamp((int)Math.Floor(sx), 0, sp.Width - 1);
+                int xA = M.Clamp((int)Math.Floor(sx), 0, sp.Width - 1);
                 int xB = Math.Min(xA + 1, sp.Width - 1);
-                double fx = Math.Clamp(sx - xA, 0, 1);
+                double fx = M.Clamp(sx - xA, 0, 1);
                 double a8 = alphaArr[yA * sp.Width + xA] * (1 - fx) * (1 - fy)
                           + alphaArr[yA * sp.Width + xB] * fx * (1 - fy)
                           + alphaArr[yB * sp.Width + xA] * (1 - fx) * fy
@@ -362,7 +362,7 @@ public class Renderer
             for (int x = 0; x < sp.Width; x++)
             {
                 double p = 1.0 / (1.0 + Math.Exp(
-                    -Math.Clamp((sweepX - soft / 2 - x) / (soft / 4.0), -30, 30)));
+                    -M.Clamp((sweepX - soft / 2 - x) / (soft / 4.0), -30, 30)));
                 colGray[x] = (float)((105.0 + (255.0 - 105.0) * p) * (gray / 255.0));
             }
         }
