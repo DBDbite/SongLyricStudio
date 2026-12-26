@@ -118,6 +118,16 @@ public class PlayerPage : UserControl
     WebView2 _mvWeb;
     List<MvCandidate> _mvCandidates = new();
     MvCandidate _mvCurrent;
+    System.Diagnostics.Process _mvDlProc;
+    string _mvDlOut;
+    bool _mvDlCancelled;
+    readonly Button _mvCancelBtn = new()
+    {
+        Content = "取消下载", Padding = new Thickness(14, 6, 14, 6),
+        Margin = new Thickness(16, 0, 16, 10),
+        HorizontalAlignment = HorizontalAlignment.Left,
+        Visibility = Visibility.Collapsed,
+    };
     readonly ProgressBar _mvProgress = new()
     {
         Minimum = 0, Maximum = 100, Value = 0,
@@ -719,9 +729,13 @@ public class PlayerPage : UserControl
         _mvStatus.Text = $"正在下载 MV… {c.Title}";
         _mvProgress.Value = 0;
         _mvProgress.Visibility = Visibility.Visible;
+        _mvCancelBtn.Visibility = Visibility.Visible;
+        _mvDlOut = outFile;
+        _mvDlCancelled = false;
         try
         {
             using var proc = System.Diagnostics.Process.Start(psi);
+            _mvDlProc = proc;
             var errTask = proc.StandardError.ReadToEndAsync();
             string line;
             while ((line = await proc.StandardOutput.ReadLineAsync()) != null)
@@ -738,7 +752,14 @@ public class PlayerPage : UserControl
             await proc.WaitForExitAsync();
             string err = await errTask;
             _mvProgress.Visibility = Visibility.Collapsed;
-            if (proc.ExitCode == 0 && File.Exists(outFile))
+            _mvCancelBtn.Visibility = Visibility.Collapsed;
+            _mvDlProc = null;
+            if (_mvDlCancelled)
+            {
+                CleanupMvDownloadFiles();
+                _mvStatus.Text = "下载已取消，已下的东西删干净了";
+            }
+            else if (proc.ExitCode == 0 && File.Exists(outFile))
                 _mvStatus.Text = "MV 下载好了：" + outFile;
             else
                 _mvStatus.Text = "MV 下载失败：" +
@@ -746,8 +767,40 @@ public class PlayerPage : UserControl
         }
         catch (Exception ex)
         {
-            _mvStatus.Text = "MV 下载失败：" + ex.Message;
+            _mvProgress.Visibility = Visibility.Collapsed;
+            _mvCancelBtn.Visibility = Visibility.Collapsed;
+            _mvDlProc = null;
+            if (_mvDlCancelled)
+            {
+                CleanupMvDownloadFiles();
+                _mvStatus.Text = "下载已取消，已下的东西删干净了";
+            }
+            else _mvStatus.Text = "MV 下载失败：" + ex.Message;
         }
+    }
+
+    void CancelMvDownload(bool silent = false)
+    {
+        if (_mvDlProc == null) return;
+        _mvDlCancelled = true;
+        try { _mvDlProc.Kill(entireProcessTree: true); } catch { }
+        if (!silent) _mvStatus.Text = "正在取消下载…";
+    }
+
+    void CleanupMvDownloadFiles()
+    {
+        if (string.IsNullOrEmpty(_mvDlOut)) return;
+        try
+        {
+            string dir = Path.GetDirectoryName(_mvDlOut);
+            string name = Path.GetFileName(_mvDlOut);
+            foreach (string f in Directory.GetFiles(dir, name + "*"))
+                try { File.Delete(f); } catch { }
+            foreach (string f in Directory.GetFiles(dir,
+                         Path.GetFileNameWithoutExtension(name) + "*.part*"))
+                try { File.Delete(f); } catch { }
+        }
+        catch { }
     }
 
     void CloseMv()
