@@ -1340,6 +1340,25 @@ public class DesktopLyricWindow : Window
         var area = SystemParameters.WorkArea;
         Left = area.Left + (area.Width - Width) / 2;
         Top = area.Bottom - Height - 36;
+        // 记住上次关闭时的位置, 再开还在原处
+        try
+        {
+            string posFile = PosFile();
+            if (File.Exists(posFile))
+            {
+                var parts = File.ReadAllText(posFile).Split(',');
+                if (parts.Length == 2 &&
+                    double.TryParse(parts[0], out double lx) &&
+                    double.TryParse(parts[1], out double ty))
+                {
+                    Left = Math.Clamp(lx, area.Left, area.Right - 80);
+                    Top = Math.Clamp(ty, area.Top, area.Bottom - 40);
+                }
+            }
+        }
+        catch { }
+        LocationChanged += (_, _) => SavePos();
+        Closed += (_, _) => SavePos();
 
         _closeBtn.Click += (_, _) => Close();
         _lockBtn.Click += (_, _) => SetLocked(true);
@@ -1504,6 +1523,14 @@ public class DesktopLyricWindow : Window
         };
         return Color.FromRgb((byte)((r + m) * 255), (byte)((g + m) * 255),
             (byte)((b + m) * 255));
+    }
+
+    static string PosFile() => Path.Combine(
+        AppContext.BaseDirectory, "desktop-lyric-pos.txt");
+
+    void SavePos()
+    {
+        try { File.WriteAllText(PosFile(), $"{Left},{Top}"); } catch { }
     }
 
     public void SetLines(string cur, string next, bool curIsTop)
