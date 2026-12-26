@@ -95,6 +95,18 @@ public class PlayerPage : UserControl
         Content = "🎬 找MV", Padding = new Thickness(16, 7, 16, 7),
         Margin = new Thickness(8, 0, 0, 0),
     };
+    readonly Button _loopBtn = new()
+    {
+        Content = "顺序播放", Padding = new Thickness(16, 7, 16, 7),
+        Margin = new Thickness(8, 0, 0, 0),
+    };
+    readonly Button _deskBtn = new()
+    {
+        Content = "桌面歌词", Padding = new Thickness(16, 7, 16, 7),
+        Margin = new Thickness(8, 0, 0, 0),
+    };
+    bool _loopOne;
+    DesktopLyricWindow _deskWin;
     // MV 覆盖层: 左视频 (WebView2 嵌 B站/YouTube/Apple 播放器) + 右候选列表
     readonly Border _mvBorder = new()
     {
@@ -251,8 +263,25 @@ public class PlayerPage : UserControl
         _playlistBtn.Style = (Style)FindResource("GhostButton");
         _mvBtn.Style = (Style)FindResource("GhostButton");
         _mvBtn.Click += (_, _) => OpenMv();
+        _loopBtn.Style = (Style)FindResource("GhostButton");
+        _loopBtn.Click += (_, _) =>
+        {
+            _loopOne = !_loopOne;
+            _loopBtn.Content = _loopOne ? "🔂 单曲循环" : "顺序播放";
+            _status.Text = _loopOne ? "已切到单曲循环" : "已切到顺序播放";
+        };
+        _deskBtn.Style = (Style)FindResource("GhostButton");
+        _deskBtn.Click += (_, _) => ToggleDesktopLyrics();
         _playlistBtn.Click += (_, _) => TogglePlaylist();
-        _player.MediaEnded += (_, _) => PlayAt(_queueIndex + 1);
+        _player.MediaEnded += (_, _) =>
+        {
+            if (_loopOne)
+            {
+                _player.Position = TimeSpan.Zero;
+                _player.Play();
+            }
+            else PlayAt(_queueIndex + 1);
+        };
         _timer.Tick += OnTick;
         CompositionTarget.Rendering += OnRendering;
 
@@ -262,6 +291,8 @@ public class PlayerPage : UserControl
         btns.Children.Add(_playBtn); btns.Children.Add(nextBtn);
         btns.Children.Add(_playlistBtn);
         btns.Children.Add(_mvBtn);
+        btns.Children.Add(_loopBtn);
+        btns.Children.Add(_deskBtn);
         DockPanel.SetDock(btns, Dock.Left);
         DockPanel.SetDock(_timeLabel, Dock.Right);
         controls.Children.Add(btns);
@@ -1064,6 +1095,54 @@ public class PlayerPage : UserControl
     {
         if (!_playing && !_browseActive) return;
         RenderLyrics(_player.Position.TotalSeconds);
+        UpdateDesktopLyrics();
+    }
+
+    void ToggleDesktopLyrics()
+    {
+        if (_deskWin != null && _deskWin.IsVisible)
+        {
+            _deskWin.Close();
+            _deskWin = null;
+            _deskBtn.Content = "桌面歌词";
+            return;
+        }
+        _deskWin = new DesktopLyricWindow();
+        _deskWin.Closed += (_, _) =>
+        {
+            _deskWin = null;
+            _deskBtn.Content = "桌面歌词";
+        };
+        _deskWin.Show();
+        _deskBtn.Content = "关闭桌面歌词";
+        UpdateDesktopLyrics(true);
+    }
+
+    string _deskCur, _deskNext;
+    void UpdateDesktopLyrics(bool force = false)
+    {
+        if (_deskWin == null || !_deskWin.IsVisible) return;
+        string cur = "", next = "";
+        bool curIsTop = true;
+        if (_lyric != null && _lyric.Lines.Count > 0)
+        {
+            double t = _player.Position.TotalSeconds;
+            int i = _lyric.Times.BinarySearch(t);
+            i = i >= 0 ? i : ~i - 1;
+            if (i < 0) { cur = "♪ 前奏"; next = _lyric.Lines[0]; curIsTop = false; }
+            else
+            {
+                cur = _lyric.Lines[i];
+                next = i + 1 < _lyric.Lines.Count ? _lyric.Lines[i + 1] : "";
+                curIsTop = i % 2 == 0;
+            }
+        }
+        else cur = "♪ 把歌曲拖进播放页";
+        if (force || cur != _deskCur || next != _deskNext)
+        {
+            _deskCur = cur; _deskNext = next;
+            _deskWin.SetLines(cur, next, curIsTop);
+        }
     }
 
     static string Fmt(double s) => $"{(int)(s / 60)}:{(int)(s % 60):D2}";
@@ -1173,5 +1252,86 @@ public class PlayerPage : UserControl
         }
         catch { }
         return (lyric, cover, title, artist, album, info.Duration);
+    }
+}
+
+
+/// <summary>
+/// 桌面歌词: 置顶透明小窗, 只显示两行 (当前行大字高亮 + 下一行小字),
+/// 可拖动, 右上角 ✕ 关闭。双击锁定/解锁穿透太复杂, 先给拖动+关闭。
+/// </summary>
+public class DesktopLyricWindow : Window
+{
+    // KTV 式双行: 上行靠左、下行靠右, 唱到哪行哪行亮, 上下交替不滚动
+    readonly TextBlock _top = MakeLine(HorizontalAlignment.Left);
+    readonly TextBlock _bottom = MakeLine(HorizontalAlignment.Right);
+
+    static TextBlock MakeLine(HorizontalAlignment align) => new()
+    {
+        FontSize = 32, FontWeight = FontWeights.Bold,
+        HorizontalAlignment = align,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+        Effect = new DropShadowEffect
+        {
+            BlurRadius = 8, ShadowDepth = 2, Color = Colors.Black, Opacity = 0.95,
+        },
+    };
+
+    public DesktopLyricWindow()
+    {
+        WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        Topmost = true;
+        ShowInTaskbar = false;
+        Width = 900; Height = 118;
+        var area = SystemParameters.WorkArea;
+        Left = area.Left + (area.Width - Width) / 2;
+        Top = area.Bottom - Height - 36;
+
+        var close = new Button
+        {
+            Content = "✕", Width = 26, Height = 26,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Background = new SolidColorBrush(Color.FromArgb(0x66, 0x00, 0x00, 0x00)),
+            Foreground = Brushes.White, BorderThickness = new Thickness(0),
+            FontSize = 13,
+        };
+        close.Click += (_, _) => Close();
+
+        var stack = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(20, 6, 20, 6),
+        };
+        _bottom.Margin = new Thickness(0, 6, 0, 0);
+        stack.Children.Add(_top);
+        stack.Children.Add(_bottom);
+
+        var grid = new Grid();
+        grid.Children.Add(stack);
+        grid.Children.Add(close);
+        Content = grid;
+        MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ButtonState == MouseButtonState.Pressed) DragMove();
+        };
+    }
+
+    public void SetLines(string cur, string next, bool curIsTop)
+    {
+        var bright = new SolidColorBrush(Color.FromRgb(0xFF, 0xD9, 0x3D));
+        var dim = new SolidColorBrush(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF));
+        if (curIsTop)
+        {
+            _top.Text = cur ?? ""; _top.Foreground = bright;
+            _bottom.Text = next ?? ""; _bottom.Foreground = dim;
+        }
+        else
+        {
+            _bottom.Text = cur ?? ""; _bottom.Foreground = bright;
+            _top.Text = next ?? ""; _top.Foreground = dim;
+        }
     }
 }
