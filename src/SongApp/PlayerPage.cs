@@ -522,7 +522,7 @@ public class PlayerPage : UserControl
         header.Children.Add(close);
         var dl = new Button
         {
-            Content = "⬇ 下载MV", Padding = new Thickness(14, 6, 14, 6),
+            Content = "下载MV", Padding = new Thickness(14, 6, 14, 6),
             Margin = new Thickness(0, 0, 8, 0),
             Style = (Style)FindResource("GhostButton"),
             HorizontalAlignment = HorizontalAlignment.Right,
@@ -580,11 +580,15 @@ public class PlayerPage : UserControl
             var row = new DockPanel();
             var dlBtn = new Button
             {
-                Content = "⬇", Padding = new Thickness(10, 4, 10, 4),
+                Content = "下载", Padding = new Thickness(10, 4, 10, 4),
                 Margin = new Thickness(8, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Style = (Style)FindResource("GhostButton"),
-                ToolTip = "下载这个 MV",
+                ToolTip = new TextBlock
+                {
+                    Text = "下载这个 MV",
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                },
             };
             var cand = c;
             dlBtn.Click += (_, e) =>
