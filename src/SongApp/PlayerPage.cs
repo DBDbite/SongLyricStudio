@@ -549,7 +549,25 @@ public class PlayerPage : UserControl
         try
         {
             await _mvWeb.EnsureCoreWebView2Async();
-            _mvWeb.CoreWebView2.Navigate(c.EmbedUrl);
+            // 不能直接 Navigate 嵌入地址: 无来源页 YouTube 报错误 153。
+            // 生成本地播放页经虚拟域名加载, iframe 带正常 referer。
+            string dir = Path.Combine(Path.GetTempPath(), "SongLyricStudio-mv");
+            Directory.CreateDirectory(dir);
+            string src = c.EmbedUrl.Replace("&", "&amp;");
+            File.WriteAllText(Path.Combine(dir, "player.html"),
+                "<!doctype html><html><head><meta charset=utf-8>" +
+                "<meta name=referrer content=origin>" +
+                "<style>html,body{margin:0;height:100%;background:#000}" +
+                "iframe{width:100%;height:100%;border:0}</style></head><body>" +
+                $"<iframe src=\"{src}\" referrerpolicy=\"origin\" " +
+                "allow=\"autoplay; encrypted-media; fullscreen\" allowfullscreen></iframe>" +
+                "</body></html>");
+            _mvWeb.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                "mv.songlyricstudio.local", dir,
+                Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind.Allow);
+            _mvWeb.CoreWebView2.Navigate(
+                "https://mv.songlyricstudio.local/player.html?t=" +
+                DateTime.Now.Ticks);
         }
         catch (Exception ex)
         {
