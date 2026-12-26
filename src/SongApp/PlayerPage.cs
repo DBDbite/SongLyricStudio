@@ -1286,6 +1286,7 @@ public class DesktopLyricWindow : Window
     };
     int _colorIdx;
     Color? _customColor;
+    Color _dimColor = Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF);
     (Color, Color)? _gradient;
     string _lastCur, _lastNext;
     bool _lastTop = true;
@@ -1320,6 +1321,7 @@ public class DesktopLyricWindow : Window
 
     static TextBlock MakeLine(HorizontalAlignment align) => new()
     {
+        FontFamily = new FontFamily("SimSun, 宋体, Noto Serif SC, serif"),
         FontSize = 21, FontWeight = FontWeights.Bold,
         HorizontalAlignment = align,
         TextTrimming = TextTrimming.CharacterEllipsis,
@@ -1413,6 +1415,40 @@ public class DesktopLyricWindow : Window
                 menu.Items.Add(gitem);
             }
             menu.Items.Add(new Separator());
+            var dimMenu = new MenuItem
+            {
+                Header = "另一行颜色",
+                Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+            };
+            for (int k = 0; k < Palette.Length; k++)
+            {
+                int idx = k;
+                var ditem = new MenuItem
+                {
+                    Header = names[k],
+                    Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+                    Icon = new Border
+                    {
+                        Width = 14, Height = 14, CornerRadius = new CornerRadius(3),
+                        Background = new SolidColorBrush(Palette[k]),
+                    },
+                };
+                ditem.Click += (_, _) =>
+                {
+                    _dimColor = Palette[idx];
+                    SetLines(_lastCur, _lastNext, _lastTop);
+                };
+                dimMenu.Items.Add(ditem);
+            }
+            var dimCustom = new MenuItem
+            {
+                Header = "自选调色盘…",
+                Foreground = new SolidColorBrush(Color.FromRgb(0x22, 0x1B, 0x17)),
+            };
+            dimCustom.Click += (_, _) => PickCustomColor(dim: true);
+            dimMenu.Items.Add(dimCustom);
+            menu.Items.Add(dimMenu);
+            menu.Items.Add(new Separator());
             var custom = new MenuItem
             {
                 Header = "自选调色盘…",
@@ -1460,7 +1496,7 @@ public class DesktopLyricWindow : Window
         };
     }
 
-    void PickCustomColor()
+    void PickCustomColor(bool dim = false)
     {
         var win = new Window
         {
@@ -1501,7 +1537,8 @@ public class DesktopLyricWindow : Window
                 var picked = c;
                 sw.Click += (_, _) =>
                 {
-                    _customColor = picked; _gradient = null;
+                    if (dim) _dimColor = picked;
+                    else { _customColor = picked; _gradient = null; }
                     SetLines(_lastCur, _lastNext, _lastTop);
                     win.Close();
                 };
@@ -1540,7 +1577,7 @@ public class DesktopLyricWindow : Window
             ? new LinearGradientBrush(_gradient.Value.Item1,
                 _gradient.Value.Item2, new Point(0, 0), new Point(1, 0))
             : new SolidColorBrush(_customColor ?? Palette[_colorIdx]);
-        var dim = new SolidColorBrush(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF));
+        var dim = new SolidColorBrush(_dimColor);
         if (curIsTop)
         {
             _top.Text = cur ?? ""; _top.Foreground = bright;
