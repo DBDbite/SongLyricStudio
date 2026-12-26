@@ -1270,8 +1270,8 @@ public class PlayerPage : UserControl
 public class DesktopLyricWindow : Window
 {
     // KTV 式双行: 上行靠左、下行靠右, 唱到哪行哪行亮, 上下交替不滚动
-    readonly TextBlock _top = MakeLine(HorizontalAlignment.Left);
-    readonly TextBlock _bottom = MakeLine(HorizontalAlignment.Right);
+    readonly TextBlock _top = MakeLine(HorizontalAlignment.Center);
+    readonly TextBlock _bottom = MakeLine(HorizontalAlignment.Center);
     readonly Button _closeBtn = MakeTopBtn("✕");
     readonly Button _lockBtn = MakeTopBtn("🔒");
     readonly Button _colorBtn = MakeTopBtn("🎨");
@@ -1336,7 +1336,7 @@ public class DesktopLyricWindow : Window
         Background = Brushes.Transparent;
         Topmost = true;
         ShowInTaskbar = false;
-        Width = 620; Height = 82;
+        Width = 460; Height = 82;
         var area = SystemParameters.WorkArea;
         Left = area.Left + (area.Width - Width) / 2;
         Top = area.Bottom - Height - 36;
